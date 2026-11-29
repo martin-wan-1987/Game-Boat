@@ -149,7 +149,7 @@ export function setCandidateState({state,ship}){
       g.screens.updateCity(g.city.status,g.paused);
       return;
     }
-    if(g.mode==='city')document.getElementById('cityExit').click();
+    if(g.mode==='city')g.exitToLobby();
     g.running=false;g.paused=false;g.showHelp=false;
     if(g.vessel.id!==ship)g.selectVessel(ship);else g.resetScenario({battle:false});
     g.mode=state.startsWith('combat-')||state==='mode-combat'?'combat':state==='mode-random'||state.startsWith('random-')||state.startsWith('meteor-')?'random':'free';
@@ -207,8 +207,17 @@ export function setCandidateState({state,ship}){
     for(const el of document.querySelectorAll('.wrap,#loading .inner,#help .box,#helmPanel,#controls,#port')){el.scrollTop=0;el.scrollLeft=0;}
 }
 async function chooseState(page,state,ship){await page.evaluate(setCandidateState,{state,ship});}
-async function captureCase(page,output,name,result,shots){
-  await page.evaluate(()=>{const g=__game;if(g.mode!=='city')g.rig.update(0,g.shipMesh,g.field,g.tsunami.dir,0,g.cameraView());g.render();});
+async function captureCase(page,output,name,shots){
+  await page.evaluate(()=>{
+    const g=__game;
+    // Capture a single simulation instant. The random wave forecast must
+    // wrap identically in the screenshot and its live control overlay.
+    g.running=false;
+    if(g.rig.mode==='walk'&&g.mode!=='city')g.rig.walkStep(0,g.input.keys,g.shipMesh,g.field);
+    else if(g.mode!=='city')g.rig.update(0,g.shipMesh,g.field,g.tsunami.dir,0,g.cameraView());
+    g.render();
+  });
+  const result=await page.evaluate(measureCandidate);
   await page.screenshot({path:output+name+'.png'});shots.push(name+'.png');
   await page.evaluate(({result})=>{
     const c=document.createElement('canvas');c.id='audit-debug';c.width=innerWidth;c.height=innerHeight;c.style='position:fixed;inset:0;z-index:200;pointer-events:none';document.body.appendChild(c);
@@ -379,7 +388,11 @@ async function touchAudit(page,tiers,ships,output){
       await tap('#nightOption');record(`${ship}-night-option`,(await sample()).night,await sample());
       await tap('#startGame');
       await page.evaluate(()=>__game._govDone=true);
-      const s=await sample();record(`${ship}-start`,s.ship===ship&&s.screen===null&&!s.paused&&s.night&&s.lights.every(v=>v>0),s);
+      const entered=await sample();
+      record(`${ship}-start-action`,entered.ship===ship&&entered.gameMode==='free'&&entered.screen===null&&!entered.paused&&entered.night,entered);
+      // Night is applied by the click; lamp intensities are applied in render().
+      await page.waitForFunction(()=>__game.time>0,undefined,{timeout:15000});
+      const s=await sample();record(`${ship}-start`,s.ship===ship&&s.night&&s.nightValue>0&&s.lights.length>0&&s.lights.every(v=>v>0),s);
     });
     await test(`${ship}-camera-buttons`,async()=>{
       await panel('cameras');
@@ -498,13 +511,28 @@ async function touchAudit(page,tiers,ships,output){
       await tap('#btnResume');record(`${ship}-resume`,!(await sample()).paused,await sample());
     });
     await test(`${ship}-anchor-three-seconds`,async()=>{
-      await panel('helm');const before=await sample(),wallStart=Date.now();await tap('#anchorBtn');const lowering=await sample();
-      await page.waitForFunction(()=>__game.phys.anchor.elapsed>=2.5,undefined,{timeout:15000});
-      const near=await page.evaluate(()=>({phase:__game.phys.anchor.phase,elapsed:__game.phys.anchor.elapsed,text:document.getElementById('anchorStatus').textContent}));
-      await page.waitForFunction(()=>__game.phys.anchor.phase==='set',undefined,{timeout:15000});await flush();
-      const done=await page.evaluate(()=>({phase:__game.phys.anchor.phase,elapsed:__game.phys.anchor.elapsed,text:document.getElementById('anchorStatus').textContent,time:__game.time}));
-      record(`${ship}-anchor-three-seconds`,lowering.anchor==='lowering'&&near.phase==='lowering'&&done.elapsed===3&&done.text==='锚链已经到底',{before,lowering,near,done,wallMilliseconds:Date.now()-wallStart});
-      await tap('#anchorBtn');record(`${ship}-weigh-anchor`,(await sample()).anchor==='stowed',await sample());
+      await panel('helm');
+      const anchorState=()=>page.evaluate(()=>{
+        const g=__game,a=g.phys.anchor;
+        return {phase:a.phase,elapsed:a.elapsed,time:g.time,speedKnots:g.phys.speedKnots,running:g.running,paused:g.paused,help:g.showHelp,text:document.getElementById('anchorStatus').textContent,disabled:document.getElementById('anchorBtn').disabled};
+      });
+      // The sea loop caps each frame's dt. Measure the three simulation
+      // seconds independently of rendering speed; the actual buttons still
+      // drive both transitions through Game.toggleAnchor().
+      await page.evaluate(()=>__game.clock.stop());
+      try {
+        const before=await anchorState();
+        await tap('#anchorBtn');const lowering=await anchorState();
+        record(`${ship}-drop-anchor`,before.running&&!before.paused&&!before.help&&before.phase==='stowed'&&lowering.phase==='lowering'&&lowering.elapsed===0&&lowering.disabled,{before,lowering});
+        const frame=1/60;
+        await advance(3-frame);await flush();const near=await anchorState();
+        await advance(2*frame);await flush();const done=await anchorState();
+        record(`${ship}-anchor-three-seconds`,near.phase==='lowering'&&near.elapsed>=3-2*frame&&near.elapsed<3&&near.disabled&&done.phase==='set'&&done.elapsed===3&&!done.disabled&&done.text==='锚链已经到底',{lowering,near,done});
+        await tap('#anchorBtn');const weighed=await anchorState();
+        record(`${ship}-weigh-anchor`,weighed.phase==='stowed'&&weighed.elapsed===null&&!weighed.disabled,{done,weighed});
+      } finally {
+        await page.evaluate(()=>__game.clock.start());
+      }
     });
     await test(`${ship}-forbidden-touch`,async()=>{
       await applySurface(page,mobileVariants.find(v=>v.name==='synthetic-android-hole'));
@@ -637,15 +665,15 @@ async function prepareCandidate(page){
   const userAgent=await page.evaluate(()=>navigator.userAgent.replace(/\([^)]*\)/,'(Linux; Android 10; K)').replace(/ (?:Mobile )?Safari\//,' Mobile Safari/'));
   await page.cdp('Emulation.setUserAgentOverride',{userAgent,platform:'Linux armv8l'});
   await applyMetrics(page,mobileVariants[0]);
-  await page.goto('http://127.0.0.1:8765/index.html');
-  await page.waitForFunction(()=>document.getElementById('enterBtn')?.classList.contains('on'),undefined,{timeout:120000});
+  await page.goto('http://127.0.0.1:8765/index.html',{waitUntil:'commit',timeout:120000});
+  await page.waitForFunction(()=>document.getElementById('enterBtn')?.classList.contains('on'),undefined,{timeout:240000});
   return page.evaluate(()=>{
     const g=__game;g.running=false;g._govDone=true;
     const style=document.createElement('style');style.id='audit-timing';style.textContent='*{transition:none!important;animation:none!important}';document.head.appendChild(style);
     return {userAgent:navigator.userAgent,host:'Chromium with emulated Android mobile UA',quality:g.quality,viewportMeta:document.querySelector('meta[name=viewport]').content,devicePixelRatio,screenOrientation:{type:screen.orientation.type,angle:screen.orientation.angle},safeAreaSource:__viewport.surface,canvas:g.renderer.domElement.getBoundingClientRect().toJSON(),touchPoints:navigator.maxTouchPoints};
   });
 }
-export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,variants=mobileVariants,capture=true,layoutOnly=false}={}){
+export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,variants=mobileVariants,capture=true,layoutOnly=false,interactionPageLabel}={}){
   if(!output.endsWith('/'))output+='/';await mkdir(output,{recursive:true});
   const page=task.page(pageLabel),hashes=await sourceHashes(),provenance=await prepareCandidate(page);
   const {tiers,ships}=await page.evaluate(()=>({tiers:[...document.querySelectorAll('[data-tier]')].map(e=>e.dataset.tier),ships:[...document.querySelectorAll('#shipCards .card:not(.locked)')].map(e=>e.dataset.ship)}));
@@ -681,6 +709,20 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
     const base=viewport+'-'+ship+'-'+state.join('-');
     return [base+'.png',base+'-debug.png'];
   });
+  const touchPage=interactionPageLabel?task.page(interactionPageLabel):page;
+  async function collectTouches(){
+    await writeFile(output+'mobile-touch-progress.json',JSON.stringify({checks:[],taps:[],actions:[]}));
+    try{return await touchAudit(touchPage,tiers,ships,output);}
+    catch(error){
+      const progress=JSON.parse(await readFile(output+'mobile-touch-progress.json','utf8'));
+      return {...progress,passed:false,fatalError:String(error)};
+    }
+  }
+  let concurrentTouches;
+  if(!layoutOnly&&touchPage!==page){
+    provenance.touch=await prepareCandidate(touchPage);
+    concurrentTouches=collectTouches();
+  }
   const cases=[],shots=[];await writeFile(output+'mobile-layout-cases.jsonl','');
   for(let i=0;i<variants.length;i++){
     const v=variants[i];await applySurface(page,v);
@@ -694,7 +736,7 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
     }
     for(const result of batch){
       const {ship,state}=result;cases.push({name:v.name,source:v.source,ship,state,failures:result.failures,line:cases.length+1});
-      if(capture&&shotCases.has(`${v.name}:${ship}:${state}`)){await chooseState(page,state,ship);await captureCase(page,output,`${v.name}-${ship}-${state.replace(':','-')}`,result,shots);}
+      if(capture&&shotCases.has(`${v.name}:${ship}:${state}`)){await chooseState(page,state,ship);await captureCase(page,output,`${v.name}-${ship}-${state.replace(':','-')}`,shots);}
     }
     await appendFile(output+'mobile-layout-cases.jsonl',batch.map(result=>JSON.stringify({name:v.name,source:v.source,...result})).join('\n')+'\n');
     if((i+1)%4===0)console.log({mobileViewports:i+1,total:variants.length,cases:cases.length,failingCases:cases.filter(c=>c.failures.length).length});
@@ -706,17 +748,11 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
   await writeFile(output+'mobile-ui-audit.json',JSON.stringify(layoutReport,null,2));
   console.log({mobilePhase:'layout-complete',cases:cases.length,failures:counts,saved:output+'mobile-layout-audit.json'});
   if(layoutOnly)return layoutReport;
-  await writeFile(output+'mobile-touch-progress.json',JSON.stringify({checks:[],taps:[],actions:[]}));
-  let touch;
-  try{touch=await touchAudit(page,tiers,ships,output);}
-  catch(error){
-    const progress=JSON.parse(await readFile(output+'mobile-touch-progress.json','utf8'));
-    touch={...progress,passed:false,fatalError:String(error)};
-    console.log({mobilePhase:'touch-fatal',error:String(error),preservedChecks:touch.checks.length});
-  }
+  const touch=await (concurrentTouches??collectTouches());
   await writeFile(output+'mobile-touch-audit.json',JSON.stringify(touch,null,2));
-  const events=(await page.events()).filter(e=>e.method==='Runtime.exceptionThrown'||(e.method==='Log.entryAdded'&&e.params?.entry?.level==='error'));
+  const events=(await Promise.all([...new Set([page,touchPage])].map(p=>p.events()))).flat().filter(e=>e.method==='Runtime.exceptionThrown'||(e.method==='Log.entryAdded'&&e.params?.entry?.level==='error'));
   await page.evaluate(()=>{document.getElementById('audit-timing').remove();__viewport.resetSource();});
+  if(touchPage!==page)await touchPage.evaluate(()=>{document.getElementById('audit-timing').remove();__viewport.resetSource();});
   const finalHashes=await sourceHashes(),unchanged=sameHashes(hashes,finalHashes);
   const failed=cases.some(c=>c.failures.length)||!touch.passed||events.length>0||Object.values(requiredCoverage).some(v=>!v);
   const report={status:failed?'failed':'incomplete',automatedStatus:failed?'failed':unchanged?'passed':'incomplete',platforms:{chromiumEmulation:'pending-visual-review',iOS:'unverified',android:'unverified'},generatedAt:new Date().toISOString(),hashes,finalHashes,sourceUnchanged:unchanged,provenance,coverage:{deviceGroups:16,viewports:variants.map(v=>v.name),viewportCases:variants.length,stateCases:cases.length,casesPerViewport:plan.length,states,ships,tiers,requiredCoverage},shots,expectedShots,visualReview:null,failures:counts,cases,touch,events,limitations:['No physical iOS/Android device or official simulator is available; actual system safe-area and lifecycle behavior remain unverified.','Synthetic safe areas and occlusions are injected into the real runtime platform boundary; they are not device measurements.','Screenshot generation is not visual inspection. Overall emulation status remains incomplete until each representative screenshot is opened and reviewed.']};
