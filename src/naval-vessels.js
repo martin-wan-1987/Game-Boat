@@ -309,10 +309,10 @@ function battleshipDetails(g,M,S){
 }
 function pilotDetails(g,M,S){
   const D=S.deckY;
-  const cabin=S.houses[0];
-  const roof=chamferPlan(cabin.x,0,cabin.l1+.46,cabin.w1+.40,.52);
-  ledge(g,M.rubber,roof,cabin.y1+.035,.10);
-  ledge(g,M.grey,roof,cabin.y1+.125,.09);
+  const cap=S.bridgeRoof,topThickness=.09;
+  const roof=chamferPlan(cap.x,cap.z,cap.length,cap.width,.52);
+  ledge(g,M.rubber,roof,cap.y-topThickness,.10);
+  ledge(g,M.grey,roof,cap.y,topThickness);
   const label=tex(512,128,(c,w,h)=>{
     c.fillStyle='#d6a634';c.fillRect(0,0,w,h);c.fillStyle='#19252c';
     c.font='bold 90px Arial';c.textAlign='center';c.fillText('PILOT',w/2,98);

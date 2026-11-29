@@ -38,11 +38,13 @@ export class Searchlights {
   constructor(vessel,ship){
     this.group=new THREE.Group();this.group.name='Night searchlights';this.group.userData.dynamic=true;
     const roof=vessel.bridgeRoof,radius=Math.min(.7,roof.width*.065);
+    const baseRadius=radius*.45;
+    const mountX=roof.searchlightBaseX?.(baseRadius) ?? roof.x+roof.length*.35;
     const metal=new THREE.MeshStandardMaterial({color:0x7a8790,roughness:.4,metalness:.5});
     this.lensMaterial=new THREE.MeshBasicMaterial({color:COLOUR,transparent:true,opacity:0,toneMapped:false});
     this.lamps=SIDES.map(side=>{
-      const mount=new THREE.Group();mount.position.set(roof.x+roof.length*.35,roof.y+radius*1.35,roof.z+side*roof.width*.31);
-      const pedestal=new THREE.Mesh(new THREE.CylinderGeometry(radius*.35,radius*.45,radius*.85,12),metal);
+      const mount=new THREE.Group();mount.position.set(mountX,roof.y+radius*1.35,roof.z+side*roof.width*.31);
+      const pedestal=new THREE.Mesh(new THREE.CylinderGeometry(radius*.35,baseRadius,radius*.85,12),metal);
       pedestal.position.y=-radius*.925;mount.add(pedestal);
       const housing=new THREE.Mesh(new THREE.CylinderGeometry(radius,radius,radius*1.45,16),metal);
       housing.rotation.z=-Math.PI/2;mount.add(housing);

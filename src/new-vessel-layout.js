@@ -77,8 +77,14 @@ for(const h of BATTLESHIP.houses){h.y0+=BATTLESHIP.deckLift;h.y1+=BATTLESHIP.dec
 for(const w of BATTLESHIP.weapons)w.position[1]+=BATTLESHIP.deckLift;
 for(const key of ['centreY','topY'])BATTLESHIP.superstructure[key]+=BATTLESHIP.deckLift;
 BATTLESHIP.downflood.height+=BATTLESHIP.deckLift;
-export function completeVessel(S){
-  Object.defineProperty(S,'bridgeRoof',{get(){const h=S.houses.reduce((a,b)=>a.y1>b.y1?a:b);return {x:h.x,z:h.z,y:h.y1,length:h.l1,width:h.w1};},enumerable:true});
+function houseRoof(h){return {x:h.x,z:h.z,y:h.y1,length:h.l1,width:h.w1};}
+function pilotRoof(h){
+  const length=h.l1+.46;
+  return {x:h.x,z:h.z,y:h.y1+.125,length,width:h.w1+.40,
+    searchlightBaseX:baseRadius=>h.x+length/2-baseRadius};
+}
+export function completeVessel(S,roofOf=houseRoof){
+  Object.defineProperty(S,'bridgeRoof',{get(){return roofOf(S.houses.reduce((a,b)=>a.y1>b.y1?a:b));},enumerable:true});
   const loft=createHullLoft(S),points=Array.from({length:65},(_,i)=>loft.point(i/64,1,1));
   S.deckOutline=S.flightDeck??points.slice().reverse().map(p=>[p.x,p.z]).concat(points.map(p=>[p.x,-p.z]));
   S.deckHalfWidth=Math.max(...S.deckOutline.map(p=>Math.abs(p[1])));
@@ -93,5 +99,6 @@ export function completeVessel(S){
     {y:h.y1,points:chamferPlan(h.x,h.z,h.l1,h.w1,h.corner)}]}));
   return S;
 }
-for(const S of [DESTROYER,BATTLESHIP,PILOT])completeVessel(S);
+for(const S of [DESTROYER,BATTLESHIP])completeVessel(S);
+completeVessel(PILOT,pilotRoof);
 PILOT.operatingDraft=draftForBuoyancyScale(PILOT,PILOT.draft);
