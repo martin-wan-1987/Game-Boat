@@ -3,6 +3,7 @@ import {createNavalVessel,mesh,box,tube,rail} from './naval-vessels.js';
 import {modelLabel,latticeMast,liferafts,gallery} from './model-fittings.js';
 import {ContainerCargo} from './container-cargo.js';
 import {ringSolid,chamferPlan} from './solid.js';
+import {aquaDomeLayout,iconHotelHouses,addAquaDome} from './icon-of-the-seas.js';
 function containerDetails(g,M,S){
   const deck=S.deckY,bridge=S.houses.at(-1);
   const livery={
@@ -84,9 +85,9 @@ function containerDetails(g,M,S){
   tube(g,M.white,[mastX-.65,deck+6,-2.8],[mastX-.65,deck+6,2.8],.13);
   return {spin:latticeMast(g,M,{x:S.bridgeX-1,y:S.bridgeRoof.y,z:0,height:10,width:5,radarWidth:4.8})};
 }
-function cruiseWindows(g,M,S){
+function cruiseWindows(g,M,S,houses){
   const balcony=new THREE.MeshStandardMaterial({name:'Tinted balcony windbreaks',color:0x7197a1,roughness:.32,metalness:.22});
-  for(const h of S.houses){
+  for(const h of houses){
     const y=h.y0+1.6,f=(y-h.y0)/(h.y1-h.y0),w=h.w0+(h.w1-h.w0)*f;
     for(const side of [-1,1]){
       const z=h.z+side*(w/2+.035);
@@ -125,8 +126,10 @@ function glazedRoof(g,glass,frame,x,y,rx,ry,rz){
   for(let i=0;i<=8;i++)rib(t=>point(t,i*Math.PI/8));
   for(let i=1;i<7;i++)rib(t=>point(i*Math.PI/7,t));
 }
-function cruiseDetails(g,M,S){
+function cruiseDetails(g,M,S,houses,dome){
   const {topY,well}=S.hotel;
+  const roof=houses.findLast(h=>h.x>0);
+  const chairEnd=Math.min(108,roof.x+roof.l1/2-roof.corner-1);
   const teak=new THREE.MeshStandardMaterial({name:'Promenade teak',color:0xb2a079,roughness:.82});
   const blue=new THREE.MeshPhysicalMaterial({name:'Cruise observation glazing',color:0x45828e,metalness:.34,roughness:.12,clearcoat:1});
   const yellow=new THREE.MeshStandardMaterial({color:0xdca72c,roughness:.55});
@@ -148,7 +151,7 @@ function cruiseDetails(g,M,S){
       for(const xx of [x-4,x+4]){tube(g,M.white,[xx,S.deckY+2,side*S.beamWater/2],[xx,S.deckY+7,z],.16);tube(g,M.steel,[xx,S.deckY+7,z],[xx,y+1,z],.055);}
     }
     gallery(g,M,{x:-18,y:S.deckY+3,z:side*(S.beamWater/2+1.2),length:267,width:2.1});
-    for(let x=-125;x<108;x+=3.8)for(const z of [side*(S.beamWater/2-2),side*(S.beamWater/2-5)]){
+    for(let x=-125;x<chairEnd;x+=3.8)for(const z of [side*(S.beamWater/2-2),side*(S.beamWater/2-5)]){
       const chair=box(g,M.white,x,topY+.38,z,1.9,.10,.57);chair.rotation.z=.12;
       for(const d of [-.6,.6])tube(g,M.steel,[x+d,topY,z],[x+d,topY+.36,z],.035);
     }
@@ -191,7 +194,7 @@ function cruiseDetails(g,M,S){
   }
   for(const x of [-126,-118,-108])tube(g,M.white,[x,topY,0],[x,topY+12,0],.23);
   if(S.iconClass){
-    glazedRoof(g,blue,M.white,100,topY,31.68,19.92,22.08);
+    addAquaDome(g,dome);
     // The Hideaway's suspended pool projects beyond the aft hotel.
     const aftEdge=well.x-well.length/2;
     box(g,teak,aftEdge,topY-4.5,0,15,1,well.width+7);
@@ -221,4 +224,9 @@ export function createContainerShip(spec,options){
   const model=createNavalVessel(spec,{...options,decorate:containerDetails});
   const cargo=new ContainerCargo(spec,options);model.add(cargo.group);model.userData.cargo=cargo;return model;
 }
-export const createCruiseShip=(spec,options)=>createNavalVessel(spec,{...options,decorate:cruiseDetails,glazing:cruiseWindows});
+export function createCruiseShip(spec,options){
+  const dome=spec.iconClass?aquaDomeLayout(spec):null;
+  const visibleHouses=dome?iconHotelHouses(spec,dome):spec.houses;
+  return createNavalVessel(spec,{...options,visibleHouses,glazing:cruiseWindows,
+    decorate:(g,M,S)=>cruiseDetails(g,M,S,visibleHouses,dome)});
+}

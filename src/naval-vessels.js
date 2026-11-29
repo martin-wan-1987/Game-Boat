@@ -361,7 +361,7 @@ function pilotDetails(g,M,S){
   return {spin};
 }
 const details={destroyer:destroyerDetails,battleship:battleshipDetails,pilot:pilotDetails};
-export function createNavalVessel(S,{quality='high',decorate=details[S.id],glazing=windows,fittings=commonFittings}={}){
+export function createNavalVessel(S,{quality='high',decorate=details[S.id],glazing=windows,fittings=commonFittings,visibleHouses=S.houses}={}){
   const g=new THREE.Group();g.name=S.name;const M=materials(S),loft=createHullLoft(S);
   g.add(loft.buildMesh(M.hull,M.port,quality==='low'?72:128,quality==='low'?16:26));
   if(S.deckStructure!==false){
@@ -371,8 +371,8 @@ export function createNavalVessel(S,{quality='high',decorate=details[S.id],glazi
     mesh(g,deck,M.deck);
   }
   const patches=loft.buildPatches(quality==='low'?18:26,quality==='low'?10:14);
-  for(const h of S.houses){const solid=ringSolid(h.rings);mesh(g,solid.geometry,M.grey);}
-  glazing(g,M,S);fittings(g,M,S,loft);const animated=decorate(g,M,S);
+  for(const h of visibleHouses){const solid=ringSolid(h.rings);mesh(g,solid.geometry,M.grey);}
+  glazing(g,M,S,visibleHouses);fittings(g,M,S,loft);const animated=decorate(g,M,S);
   for(const w of S.weapons){
     const [x,y,z]=w.position;
     const support=S.houses.filter(h=>h.y1<=y+.05&&insideOutline(h.rings.at(-1).points,x,z)).reduce((top,h)=>Math.max(top,h.y1),S.deckY);
