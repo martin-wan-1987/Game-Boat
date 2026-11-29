@@ -18,6 +18,38 @@ function fairing(g,material,z,stations,segments=24){
   }));
   return mesh(g,ringSolid(rings).geometry.rotateZ(-Math.PI/2),material);
 }
+function houbeiWheelhouse(g,M,S){
+  const bridge=S.houses[1], [base,roof]=bridge.rings;
+  const sillY=roof.y-1.38, t=(sillY-base.y)/(roof.y-base.y);
+  const sill={y:sillY,points:base.points.map(([x,z],i)=>[
+    THREE.MathUtils.lerp(x,roof.points[i][0],t),THREE.MathUtils.lerp(z,roof.points[i][1],t),
+  ])};
+  const eaves=chamferPlan(bridge.x+.08,bridge.z,bridge.l1+.9,bridge.w1+.8,bridge.corner);
+  const head={y:roof.y-.20,points:eaves};
+  mesh(g,ringSolid([sill,head,{y:roof.y+.035,points:eaves}]).geometry,M.grey);
+
+  // Walk from one beam across the windscreen to the opposite beam.
+  // The same sill and eaves that form the brow also locate every pane.
+  const front=ring=>{
+    const [a,b,c,d]=ring.points;
+    return [[bridge.x,a[1]],a,b,c,d,[bridge.x,d[1]]].map(([x,z])=>new THREE.Vector3(x,ring.y,z));
+  };
+  const bottom=front(sill),top=front(head);
+  for(let i=0;i<top.length-1;i++){
+    const edge=top[i+1].clone().sub(top[i]);
+    const bays=Math.max(1,Math.round(edge.length()/1.45));
+    const outset=new THREE.Vector3(-edge.z,0,edge.x).normalize().multiplyScalar(.025);
+    const onPane=(u,v)=>bottom[i].clone().lerp(bottom[i+1],u)
+      .lerp(top[i].clone().lerp(top[i+1],u),v).add(outset);
+    for(let bay=0;bay<bays;bay++){
+      const left=(bay+.06)/bays,right=(bay+.94)/bays;
+      const pane=new THREE.PlaneGeometry(1,1);
+      const corners=[onPane(left,.94),onPane(right,.94),onPane(left,.08),onPane(right,.08)];
+      corners.forEach((p,j)=>pane.attributes.position.setXYZ(j,p.x,p.y,p.z));
+      pane.computeVertexNormals();mesh(g,pane,M.glass);
+    }
+  }
+}
 function houbeiDetails(g,M,S){
   for(const side of [-1,1]){
     const z=side*3.75;
@@ -143,7 +175,7 @@ function typhoonDetails(g,M,S){
   return {periscope};
 }
 const none=()=>{};
-export const createHoubei=o=>createNavalVessel(HOUBEI,{...o,decorate:houbeiDetails});
+export const createHoubei=o=>createNavalVessel(HOUBEI,{...o,glazing:houbeiWheelhouse,decorate:houbeiDetails});
 export const createLiaoning=o=>createNavalVessel(LIAONING,{...o,glazing:liaoningIsland,fittings:liaoningGalleries,decorate:liaoningDeck});
 export const createSpirit=o=>createNavalVessel(SPIRIT,{...o,decorate:spiritDetails,glazing:none,fittings:none});
 export const createYamato=o=>createNavalVessel(YAMATO,{...o,decorate:yamatoDetails});
