@@ -29,6 +29,7 @@ async function sourceHashes() {
 }
 const sameHashes=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const gameHashes=hashes=>Object.fromEntries(Object.entries(hashes).filter(([file])=>file!=='tools/mobile-ui-audit.mjs'));
+const auditLimitations=['No physical iOS/Android device or official simulator is available; actual system safe-area and lifecycle behavior remain unverified.','Synthetic safe areas and occlusions are injected into the real runtime platform boundary; they are not device measurements.','Screenshot generation is not visual inspection. Overall emulation status remains incomplete until each representative screenshot is opened and reviewed.'];
 function applyMetrics(page,{width,height,screenOrientation}) {
   return page.cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true,screenOrientation});
 }
@@ -669,11 +670,15 @@ async function prepareCandidate(page){
   await page.waitForFunction(()=>document.getElementById('enterBtn')?.classList.contains('on'),undefined,{timeout:240000});
   return page.evaluate(()=>{
     const g=__game;g.running=false;g._govDone=true;
+    window.__layoutErrors=[];
+    addEventListener('error',e=>__layoutErrors.push({type:'error',message:e.message||'Resource error',source:e.filename||e.target?.src}),true);
+    addEventListener('unhandledrejection',e=>__layoutErrors.push({type:'unhandledrejection',message:String(e.reason)}));
+    addEventListener('webglcontextlost',()=>__layoutErrors.push({type:'webglcontextlost'}),true);
     const style=document.createElement('style');style.id='audit-timing';style.textContent='*{transition:none!important;animation:none!important}';document.head.appendChild(style);
     return {userAgent:navigator.userAgent,host:'Chromium with emulated Android mobile UA',quality:g.quality,viewportMeta:document.querySelector('meta[name=viewport]').content,devicePixelRatio,screenOrientation:{type:screen.orientation.type,angle:screen.orientation.angle},safeAreaSource:__viewport.surface,canvas:g.renderer.domElement.getBoundingClientRect().toJSON(),touchPoints:navigator.maxTouchPoints};
   });
 }
-export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,variants=mobileVariants,capture=true,layoutOnly=false,interactionPageLabel}={}){
+export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,variants=mobileVariants,capture=true,layoutOnly=false}={}){
   if(!output.endsWith('/'))output+='/';await mkdir(output,{recursive:true});
   const page=task.page(pageLabel),hashes=await sourceHashes(),provenance=await prepareCandidate(page);
   const {tiers,ships}=await page.evaluate(()=>({tiers:[...document.querySelectorAll('[data-tier]')].map(e=>e.dataset.tier),ships:[...document.querySelectorAll('#shipCards .card:not(.locked)')].map(e=>e.dataset.ship)}));
@@ -709,19 +714,13 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
     const base=viewport+'-'+ship+'-'+state.join('-');
     return [base+'.png',base+'-debug.png'];
   });
-  const touchPage=interactionPageLabel?task.page(interactionPageLabel):page;
   async function collectTouches(){
     await writeFile(output+'mobile-touch-progress.json',JSON.stringify({checks:[],taps:[],actions:[]}));
-    try{return await touchAudit(touchPage,tiers,ships,output);}
+    try{return await touchAudit(page,tiers,ships,output);}
     catch(error){
       const progress=JSON.parse(await readFile(output+'mobile-touch-progress.json','utf8'));
       return {...progress,passed:false,fatalError:String(error)};
     }
-  }
-  let concurrentTouches;
-  if(!layoutOnly&&touchPage!==page){
-    provenance.touch=await prepareCandidate(touchPage);
-    concurrentTouches=collectTouches();
   }
   const cases=[],shots=[];await writeFile(output+'mobile-layout-cases.jsonl','');
   for(let i=0;i<variants.length;i++){
@@ -748,14 +747,13 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
   await writeFile(output+'mobile-ui-audit.json',JSON.stringify(layoutReport,null,2));
   console.log({mobilePhase:'layout-complete',cases:cases.length,failures:counts,saved:output+'mobile-layout-audit.json'});
   if(layoutOnly)return layoutReport;
-  const touch=await (concurrentTouches??collectTouches());
+  const touch=await collectTouches();
   await writeFile(output+'mobile-touch-audit.json',JSON.stringify(touch,null,2));
-  const events=(await Promise.all([...new Set([page,touchPage])].map(p=>p.events()))).flat().filter(e=>e.method==='Runtime.exceptionThrown'||(e.method==='Log.entryAdded'&&e.params?.entry?.level==='error'));
+  const events=(await page.events()).filter(e=>e.method==='Runtime.exceptionThrown'||(e.method==='Log.entryAdded'&&e.params?.entry?.level==='error'));
   await page.evaluate(()=>{document.getElementById('audit-timing').remove();__viewport.resetSource();});
-  if(touchPage!==page)await touchPage.evaluate(()=>{document.getElementById('audit-timing').remove();__viewport.resetSource();});
   const finalHashes=await sourceHashes(),unchanged=sameHashes(hashes,finalHashes);
   const failed=cases.some(c=>c.failures.length)||!touch.passed||events.length>0||Object.values(requiredCoverage).some(v=>!v);
-  const report={status:failed?'failed':'incomplete',automatedStatus:failed?'failed':unchanged?'passed':'incomplete',platforms:{chromiumEmulation:'pending-visual-review',iOS:'unverified',android:'unverified'},generatedAt:new Date().toISOString(),hashes,finalHashes,sourceUnchanged:unchanged,provenance,coverage:{deviceGroups:16,viewports:variants.map(v=>v.name),viewportCases:variants.length,stateCases:cases.length,casesPerViewport:plan.length,states,ships,tiers,requiredCoverage},shots,expectedShots,visualReview:null,failures:counts,cases,touch,events,limitations:['No physical iOS/Android device or official simulator is available; actual system safe-area and lifecycle behavior remain unverified.','Synthetic safe areas and occlusions are injected into the real runtime platform boundary; they are not device measurements.','Screenshot generation is not visual inspection. Overall emulation status remains incomplete until each representative screenshot is opened and reviewed.']};
+  const report={status:failed?'failed':'incomplete',automatedStatus:failed?'failed':unchanged?'passed':'incomplete',platforms:{chromiumEmulation:'pending-visual-review',iOS:'unverified',android:'unverified'},generatedAt:new Date().toISOString(),hashes,finalHashes,sourceUnchanged:unchanged,provenance,coverage:{deviceGroups:16,viewports:variants.map(v=>v.name),viewportCases:variants.length,stateCases:cases.length,casesPerViewport:plan.length,states,ships,tiers,requiredCoverage},shots,expectedShots,visualReview:null,failures:counts,cases,touch,events,limitations:auditLimitations};
   await writeFile(output+'mobile-ui-audit.json',JSON.stringify(report,null,2));
   console.log({output,status:report.status,automatedStatus:report.automatedStatus,sourceUnchanged:unchanged,coverage:report.coverage,failures:counts,touchFailures:touch.checks.filter(c=>!c.pass),events,shots});
   return report;
@@ -768,12 +766,19 @@ export async function verifyMobileTouch(task,{pageLabel='p1',output=defaultOutpu
   const report=JSON.parse(await readFile(output+'mobile-ui-audit.json','utf8'));
   const hashes=await sourceHashes();
   if(!sameHashes(gameHashes(report.hashes),gameHashes(hashes)))throw new Error('Game source changed after layout audit; rerun the full current-candidate audit.');
-  if(report.cases.length!==report.coverage.stateCases||report.cases.some(c=>c.failures.length))throw new Error('Only completed, passing layout cases may be reused.');
+  if(!Object.values(report.coverage.requiredCoverage).every(Boolean)||report.cases.length!==report.coverage.stateCases||report.cases.some(c=>c.failures.length))throw new Error('Only completed, passing layout cases may be reused.');
   const runName='touch-recheck-'+new Date().toISOString().replace(/[:.]/g,'-'),runOutput=output+runName+'/';
   await mkdir(runOutput,{recursive:true});
   await writeFile(runOutput+'prior-mobile-ui-audit.json',JSON.stringify(report,null,2));
   await writeFile(runOutput+'mobile-touch-progress.json',JSON.stringify({checks:[],taps:[],actions:[]}));
-  const page=task.page(pageLabel),provenance=await prepareCandidate(page);
+  const page=task.page(pageLabel);
+  // A saved layout-only phase keeps its browser exception stream until
+  // prepareCandidate navigates this same page for isolated real touches.
+  const layoutEvents=report.phase==='layout-complete-touch-pending'
+    ?(await page.events()).filter(e=>e.method==='Runtime.exceptionThrown'||(e.method==='Log.entryAdded'&&e.params?.entry?.level==='error'))
+    :report.evidenceRuns?.layout?.events??[];
+  if(report.phase==='layout-complete-touch-pending')layoutEvents.push(...await page.evaluate(()=>window.__layoutErrors));
+  const provenance=await prepareCandidate(page);
   let touch;
   try{touch=await touchAudit(page,report.coverage.tiers,report.coverage.ships,runOutput);}
   catch(error){touch={...JSON.parse(await readFile(runOutput+'mobile-touch-progress.json','utf8')),passed:false,fatalError:String(error)};}
@@ -783,9 +788,13 @@ export async function verifyMobileTouch(task,{pageLabel='p1',output=defaultOutpu
   const finalHashes=await sourceHashes();
   report.evidenceRuns??={layout:{hashes:report.hashes,generatedAt:report.generatedAt,report:'mobile-layout-audit.json',screenshots:report.shots},touchHistory:[]};
   report.evidenceRuns.touchHistory.push({directory:runName,hashes,finalHashes,provenance,generatedAt:new Date().toISOString(),status:touch.passed?'passed':'failed'});
-  report.touch=touch;report.events=events;report.finalHashes=finalHashes;
+  report.evidenceRuns.layout.events=layoutEvents;
+  report.touch=touch;report.events=[...layoutEvents,...events];report.finalHashes=finalHashes;
+  report.platforms??={chromiumEmulation:'pending-visual-review',iOS:'unverified',android:'unverified'};
+  report.limitations??=auditLimitations;
+  delete report.phase;
   report.sourceUnchanged=sameHashes(gameHashes(report.hashes),gameHashes(finalHashes))&&sameHashes(hashes,finalHashes);
-  report.automatedStatus=!touch.passed||events.length?'failed':report.sourceUnchanged?'passed':'incomplete';
+  report.automatedStatus=!touch.passed||report.events.length?'failed':report.sourceUnchanged?'passed':'incomplete';
   report.status=report.automatedStatus==='failed'?'failed':'incomplete';report.platforms.chromiumEmulation='pending-visual-review';
   report.touchRecheck={directory:runName,toolHash:hashes['tools/mobile-ui-audit.mjs'],reason};
   await writeFile(output+'mobile-ui-audit.json',JSON.stringify(report,null,2));
