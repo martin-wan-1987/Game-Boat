@@ -59,12 +59,33 @@ function numberedHelipad(g,S){
   g.font=`bold ${radius*1.28}px Arial`;g.textAlign='center';g.textBaseline='middle';
   g.fillText(S.number,0,0,radius*1.65);
 }
+// Late-service Missouri's painted landing area, in deck metres from the transom.
+function paintMissouriQuarterdeck(g,S,w,h){
+  const aft=-S.length/2+6, length=29, centre=aft+length/2, radius=4.8;
+  g.save();
+  g.translate(w/2,h/2);g.scale(w/S.length,-h/(2*S.deckHalfWidth));
+  g.beginPath();
+  for(const [x,z] of S.deckOutline)g.lineTo(x,z*.90);
+  g.closePath();g.clip();
+  g.fillStyle='#514e4a';
+  g.fillRect(aft,-S.deckHalfWidth,length,2*S.deckHalfWidth);
+  g.strokeStyle='#ddd9cb';g.lineWidth=.34;
+  g.beginPath();g.arc(centre,0,radius,0,TAU);
+  g.moveTo(aft,0);g.lineTo(aft+length,0);g.stroke();
+  g.setLineDash([1.25,.8]);g.beginPath();
+  for(const x of [centre-radius,centre+radius]){
+    g.moveTo(x,-S.deckHalfWidth);g.lineTo(x,S.deckHalfWidth);
+  }
+  g.stroke();g.restore();
+}
+const deckPaintById={ [BATTLESHIP.id]:paintMissouriQuarterdeck };
 function deckTexture(S){return tex(4096,1024,(g,w,h)=>{
   g.fillStyle=S.appearance.deck;g.fillRect(0,0,w,h);
   if(S.appearance.planks){
     for(let i=0;i<220;i++){const z=i*h/220;g.fillStyle=i%3?'#8c7c66':'#9d8b70';g.fillRect(0,z,w,Math.max(1,h/220-1));
       g.strokeStyle='rgba(38,28,22,.22)';g.lineWidth=.6;for(let x=(i%3)*91;x<w;x+=280){g.beginPath();g.moveTo(x,z);g.lineTo(x,z+h/220);g.stroke();}}
   }
+  deckPaintById[S.id]?.(g,S,w,h);
   for(let i=0;i<1500;i++){g.fillStyle='rgba(20,23,25,.05)';g.fillRect((i*.6180339%1)*w,(i*.4142135%1)*h,8+i%15,1+i%5);}
   drawFlightDeck(g,S,w,h);
   if(S.helipad){
