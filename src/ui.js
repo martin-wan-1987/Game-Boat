@@ -59,10 +59,10 @@ export class Screens {
         $('selName').textContent = c.querySelector('h3').textContent;
       });
     });
-    document.querySelectorAll('#mode .card').forEach((c) => {
+    document.querySelectorAll('#mode [data-mode]').forEach((c) => {
       c.addEventListener('click', () => {
         if (c.classList.contains('locked')) return;
-        document.querySelectorAll('#mode .card').forEach((x) => x.classList.remove('sel'));
+        document.querySelectorAll('#mode [data-mode]').forEach((x) => x.classList.remove('sel'));
         c.classList.add('sel');
         this.mode = c.dataset.mode;
         this.setNight(this.h.getNight(),this.mode);
@@ -70,7 +70,9 @@ export class Screens {
     });
 
     $('toMode').addEventListener('click', () => this.show('mode'));
-    $('backLobby').addEventListener('click', () => this.show('lobby'));
+    $('openSeaMode').addEventListener('click',()=>this.setModeStage('open'));
+    $('cityMode').addEventListener('click',()=>this.setModeStage('city'));
+    $('backLobby').addEventListener('click', () => this.modeStage==='categories'?this.show('lobby'):this.setModeStage('categories'));
     $('startGame').addEventListener('click', () => this.h.onStart?.(this.mode));
     $('nightOption').addEventListener('click',()=>this.h.onNight());
     this.setNight(this.h.getNight(),this.mode);
@@ -96,8 +98,17 @@ export class Screens {
 
   setMode(mode){
     this.mode=mode;
-    for(const c of document.querySelectorAll('#mode .card'))c.classList.toggle('sel',c.dataset.mode===mode);
+    for(const c of document.querySelectorAll('#mode [data-mode]'))c.classList.toggle('sel',c.dataset.mode===mode);
     this.setNight(this.h.getNight(),mode);
+  }
+  setModeStage(stage){
+    this.modeStage=stage;
+    $('modeCategories').hidden=stage!=='categories';$('openSeaOptions').hidden=stage!=='open';$('comingSoon').hidden=stage!=='city';
+    $('nightOption').hidden=$('startGame').hidden=stage!=='open';
+    $('modeTitle').textContent=stage==='open'?'开放海况模式':stage==='city'?'孤城御潮':'选择游戏模式';
+    $('modeSubtitle').textContent=stage==='open'?'自由航行与随机海况共用海图。风暴渐起后，大浪从 20–300 米处多向来袭，可连续叠浪。':
+      stage==='city'?'海平面吞没世界，唯一幸存的高地城市，需要堤坝抵御超高海啸。':'选择开放海况出海，或查看新模式。';
+    $('backLobby').textContent=stage==='categories'?'返回机库':'返回模式';
   }
   setNight(on,mode){
     const button=$('nightOption');button.setAttribute('aria-pressed',String(on));button.disabled=mode==='random';
@@ -105,6 +116,7 @@ export class Screens {
   }
 
   show(id) {
+    if(id==='mode')this.setModeStage('categories');
     for (const s of ['loading', 'lobby', 'mode', 'result']) {
       $(s).classList.toggle('hidden', s !== id);
     }

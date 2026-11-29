@@ -4,10 +4,12 @@
  */
 export const G = 9.81;
 export const MAX_SEA = 24;
-export const MAX_PACKETS = 32;
 const TAU = Math.PI * 2;
 const POWER = 3;
-const RING_GROWTH=2;
+const PACKET_GROWTH=2;
+const PACKET_FADE=8;
+const smooth=u=>u*u*u*(10-15*u+6*u*u);
+const smoothDerivative=u=>30*u*u*(1-u)*(1-u);
 const LOBES = [{offset:0,width:1,weight:1},{offset:1.25,width:.45,weight:-.04}];
 const FRONT = -Math.min(...LOBES.map(l=>l.offset-l.width));
 const BACK = Math.max(...LOBES.map(l=>l.offset+l.width));
@@ -29,12 +31,13 @@ function profile(s,width) {
 }
 
 export class WavePacket {
-  constructor({x,z,dirX,dirZ,height,thickness,lateralWidth,speed,t0=0,kind='plane'}) {
+  constructor({x,z,dirX,dirZ,height,thickness,lateralWidth,speed,t0=0,kind='plane',duration=1e9,eventId=null}) {
     const n=Math.hypot(dirX,dirZ);
     this.dx=dirX/n;this.dz=dirZ/n;this.x=x;this.z=z;
     this.height=height;this.width=thickness/2;this.lateral=lateralWidth/2;
     this.speed=speed;this.t0=t0;
     this.radial=kind==='radial';
+    this.duration=duration;this.eventId=eventId;
   }
   get leadingExtent(){return FRONT*this.width;}
   get trailingExtent(){return BACK*this.width;}
@@ -46,7 +49,7 @@ export class WavePacket {
   distanceToCrest(x,z,t){return -this.coordinates(x,z,t)[0];}
   sample(x,z,t,out){
     out.y=out.dx=out.dz=out.vy=0;
-    if(this.radial&&t<this.t0)return out;
+    if(t<this.t0||t>=this.t0+this.duration)return out;
     const px=x-this.x,pz=z-this.z,radius=this.radial?Math.hypot(px,pz):0;
     const s=this.radial?this.trailingExtent+this.speed*(t-this.t0)-radius:px*this.dx+pz*this.dz+this.speed*(t-this.t0);
     const r=this.radial?0:-px*this.dz+pz*this.dx;
@@ -55,10 +58,12 @@ export class WavePacket {
     // An emitted ring starts with its rear support outside the origin.
     // Every active point therefore has radius > 0, including at birth.
     const dx=this.radial?-px/radius:this.dx,dz=this.radial?-pz/radius:this.dz;
-    const u=Math.max(0,Math.min(1,(t-this.t0)/RING_GROWTH));
-    const strength=this.radial?u**3*(10-15*u+6*u*u):1;
-    const growth=this.radial?30*u*u*(1-u)**2/RING_GROWTH:0;
-    const along=this.height*ds*cross*strength,across=this.radial?0:this.height*eta*dr/this.lateral;
+    const u=Math.max(0,Math.min(1,(t-this.t0)/PACKET_GROWTH));
+    const fade=Math.max(0,Math.min(1,(this.t0+this.duration-t)/PACKET_FADE));
+    const birth=smooth(u);
+    const strength=birth*smooth(fade);
+    const growth=smoothDerivative(u)/PACKET_GROWTH*smooth(fade)-birth*smoothDerivative(fade)/PACKET_FADE;
+    const along=this.height*ds*cross*strength,across=this.radial?0:this.height*eta*dr/this.lateral*strength;
     out.y=this.height*eta*cross*strength;out.dx=along*dx-across*dz;out.dz=along*dz+across*dx;out.vy=along*this.speed+this.height*eta*cross*growth;
     return out;
   }
@@ -69,7 +74,7 @@ export class WavePacket {
  * Its phase terms also generate the vertical surface, so a Newton inverse
  * and its final surface evaluation do not repeat trigonometric work. */
 function horizontalSea(field,bx,bz,jet) {
-  let px=bx,pz=bz,txx=1,txz=0,tzx=0,tzz=1;
+  let px=0,pz=0,txx=1,txz=0,tzx=0,tzz=1;
   for(let i=0;i<field.sea.length;i++){
     const w=field.sea[i],A=w.amp*field.agitation,QA=w.steep*A;
     const f=w.k*(w.dx*bx+w.dz*bz)-w.omega*field.time+w.phase,S=Math.sin(f),C=Math.cos(f);
@@ -78,7 +83,7 @@ function horizontalSea(field,bx,bz,jet) {
     txx-=QA*w.k*w.dx*w.dx*S;txz-=QA*w.k*w.dx*w.dz*S;
     tzx-=QA*w.k*w.dx*w.dz*S;tzz-=QA*w.k*w.dz*w.dz*S;
   }
-  jet.x=px;jet.z=pz;jet.txx=txx;jet.txz=txz;jet.tzx=tzx;jet.tzz=tzz;
+  jet.x=bx+px;jet.z=bz+pz;jet.txx=txx;jet.txz=txz;jet.tzx=tzx;jet.tzz=tzz;
   jet.jac=txx*tzz-txz*tzx;
   return jet;
 }
@@ -130,8 +135,11 @@ export class WaveField {
   }
   get significantSeaHeight(){return 4*Math.sqrt(this.sea.reduce((s,w)=>s+w.amp*w.amp/2,0))*this.agitation;}
   replacePackets(inputs){
-    if(inputs.length>MAX_PACKETS)throw new RangeError(`Wave packet capacity ${MAX_PACKETS}`);
-    this.packets=inputs.map(o=>new WavePacket({...o,t0:this.time+(o.delay??0)}));return this.packets;
+    this.clearPackets();return this.appendPackets(inputs);
+  }
+  appendPackets(inputs){
+    const packets=inputs.map(o=>new WavePacket({...o,t0:this.time+(o.delay??0)}));
+    this.packets.push(...packets);return packets;
   }
   clearPackets(){this.packets.length=0;}
   /** Normalized local encounter with an event of at least minHeight. */
@@ -147,7 +155,7 @@ export class WaveField {
     for(const p of this.packets)y+=p.sample(x,z,t,this._pulse).y;
     return y;
   }
-  update(dt){this.time+=dt;}
+  update(dt){this.time+=dt;this.packets=this.packets.filter(p=>this.time<p.t0+p.duration);}
 
   sampleBase(bx,bz,out){
     return surfaceFromJet(this,bx,bz,out,horizontalSea(this,bx,bz,this._seaJet));
@@ -175,17 +183,16 @@ const PULSE_GLSL=LOBES.map(l=>`{
 }`).join('\n');
 export function glslWaves(){return /* glsl */`
 #define MAX_SEA ${MAX_SEA}
-#define MAX_PACKETS ${MAX_PACKETS}
 uniform int uSeaCount,uPacketCount;
 uniform vec4 uSeaA[MAX_SEA],uSeaB[MAX_SEA];
-uniform vec4 uPacketA[MAX_PACKETS]; // origin XZ, direction XZ
-uniform vec4 uPacketB[MAX_PACKETS]; // height, half thickness, half lateral width, speed
-uniform float uPacketT0[MAX_PACKETS];
-uniform float uPacketMode[MAX_PACKETS];
+uniform sampler2D uPackets;
+uniform float uPacketCapacity;
 uniform float uTime,uCamDist,uAgit;
+float packetSmooth(float u){return u*u*u*(10.0-15.0*u+6.0*u*u);}
+float packetDerivative(float u){return 30.0*u*u*(1.0-u)*(1.0-u);}
 struct WaveSample {vec3 pos;vec3 nrm;vec3 vel;float jac;};
 WaveSample sampleWaves(vec2 p){
-  vec3 pos=vec3(p.x,0.0,p.y),vel=vec3(0.0);
+  vec3 pos=vec3(0.0),vel=vec3(0.0);
   float txx=1.0,txz=0.0,txy=0.0,tzx=0.0,tzz=1.0,tzy=0.0;
   for(int i=0;i<MAX_SEA;i++){
     if(i>=uSeaCount)break;
@@ -197,12 +204,14 @@ WaveSample sampleWaves(vec2 p){
     txy+=amp*B.x*A.x*C;tzy+=amp*B.x*A.y*C;
     vel.xz+=QA*A.xy*B.y*S;vel.y-=amp*B.y*C;
   }
-  for(int i=0;i<MAX_PACKETS;i++){
-    if(i>=uPacketCount)break;
-    if(uPacketMode[i]>.5&&uTime<uPacketT0[i])continue;
-    vec4 A=uPacketA[i],B=uPacketB[i];vec2 d=A.zw,side=vec2(-d.y,d.x),delta=p-A.xy;
-    bool radial=uPacketMode[i]>.5;float radius=radial?length(delta):0.0,width=B.y;
-    float s=radial?${BACK.toFixed(8)}*width+B.w*(uTime-uPacketT0[i])-radius:dot(delta,d)+B.w*(uTime-uPacketT0[i]);
+  for(int i=0;i<uPacketCount;i++){
+    float column=(float(i)+.5)/uPacketCapacity;
+    vec4 C=texture2D(uPackets,vec2(column,5.0/6.0));
+    if(uTime<C.x||uTime>=C.x+C.z)continue;
+    vec4 A=texture2D(uPackets,vec2(column,1.0/6.0)),B=texture2D(uPackets,vec2(column,.5));
+    vec2 d=A.zw,side=vec2(-d.y,d.x),delta=p-A.xy;
+    bool radial=C.y>.5;float radius=radial?length(delta):0.0,width=B.y;
+    float s=radial?${BACK.toFixed(8)}*width+B.w*(uTime-C.x)-radius:dot(delta,d)+B.w*(uTime-C.x);
     float r=radial?0.0:dot(delta,side);
     if(s<=-${FRONT.toFixed(8)}*width || s>=${BACK.toFixed(8)}*width || abs(r)>=B.z)continue;
     if(radial){d=-delta/radius;side=vec2(-d.y,d.x);}
@@ -210,26 +219,43 @@ WaveSample sampleWaves(vec2 p){
     ${PULSE_GLSL}
     float v=r/B.z,q=max(0.0,1.0-v*v),crossProfile=pow(q,${POWER.toFixed(1)});
     float dr=-${(2*POWER).toFixed(1)}*v*pow(q,${(POWER-1).toFixed(1)})/B.z;
-    float growthTime=clamp((uTime-uPacketT0[i])/${RING_GROWTH.toFixed(1)},0.0,1.0);
-    float strength=radial?pow(growthTime,3.0)*(10.0-15.0*growthTime+6.0*growthTime*growthTime):1.0;
-    float growth=radial?30.0*growthTime*growthTime*pow(1.0-growthTime,2.0)/${RING_GROWTH.toFixed(1)}:0.0;
-    float along=B.x*ds*crossProfile*strength,across=radial?0.0:B.x*eta*dr;
+    float growthTime=clamp((uTime-C.x)/${PACKET_GROWTH.toFixed(1)},0.0,1.0);
+    float fade=clamp((C.x+C.z-uTime)/${PACKET_FADE.toFixed(1)},0.0,1.0),birth=packetSmooth(growthTime);
+    float strength=birth*packetSmooth(fade);
+    float growth=packetDerivative(growthTime)/${PACKET_GROWTH.toFixed(1)}*packetSmooth(fade)-birth*packetDerivative(fade)/${PACKET_FADE.toFixed(1)};
+    float along=B.x*ds*crossProfile*strength,across=radial?0.0:B.x*eta*dr*strength;
     pos.y+=B.x*eta*crossProfile*strength;txy+=along*d.x+across*side.x;tzy+=along*d.y+across*side.y;
     vel.y+=along*B.w+B.x*eta*crossProfile*growth;
   }
+  pos.xz+=p;
   WaveSample o;o.pos=pos;o.vel=vel;o.nrm=normalize(cross(vec3(tzx,tzy,tzz),vec3(txx,txy,txz)));
   o.jac=txx*tzz-txz*tzx;return o;
 }`;}
 export function makeWaveUniforms(THREE){
   const arr=n=>Array.from({length:n},()=>new THREE.Vector4());
+  const packets=new THREE.DataTexture(new Float32Array(12),1,3,THREE.RGBAFormat,THREE.FloatType);
+  packets.needsUpdate=true;
   return {uSeaCount:{value:0},uSeaA:{value:arr(MAX_SEA)},uSeaB:{value:arr(MAX_SEA)},
-    uPacketCount:{value:0},uPacketA:{value:arr(MAX_PACKETS)},uPacketB:{value:arr(MAX_PACKETS)},
-    uPacketT0:{value:new Float32Array(MAX_PACKETS)},uPacketMode:{value:new Float32Array(MAX_PACKETS)},uTime:{value:0},uCamDist:{value:0},uAgit:{value:1}};
+    uPacketCount:{value:0},uPackets:{value:packets},uPacketCapacity:{value:1},
+    uTime:{value:0},uCamDist:{value:0},uAgit:{value:1}};
 }
 export function applyWaveUniforms(u,field){
   u.uSeaCount.value=field.sea.length;
   field.sea.forEach((w,i)=>{u.uSeaA.value[i].set(w.dx,w.dz,w.amp,w.steep);u.uSeaB.value[i].set(w.k,w.omega,w.phase,0);});
   u.uPacketCount.value=field.packets.length;
-  field.packets.forEach((p,i)=>{u.uPacketA.value[i].set(p.x,p.z,p.dx,p.dz);u.uPacketB.value[i].set(p.height,p.width,p.lateral,p.speed);u.uPacketT0.value[i]=p.t0;u.uPacketMode.value[i]=Number(p.radial);});
+  // Packet storage grows as data, never as shader source or a fixed uniform
+  // array. Appending a train cannot truncate an older train or recompile GLSL.
+  let texture=u.uPackets.value,capacity=texture.image.width;
+  if(field.packets.length>capacity){
+    capacity=2**Math.ceil(Math.log2(field.packets.length));
+    texture.dispose();texture=new texture.constructor(new Float32Array(capacity*12),capacity,3,texture.format,texture.type);
+    u.uPackets.value=texture;u.uPacketCapacity.value=capacity;
+  }
+  const data=texture.image.data;
+  field.packets.forEach((p,i)=>{
+    data.set([p.x,p.z,p.dx,p.dz],i*4);
+    data.set([p.height,p.width,p.lateral,p.speed],(capacity+i)*4);
+    data.set([p.t0,Number(p.radial),p.duration,0],(capacity*2+i)*4);
+  });texture.needsUpdate=true;
   u.uTime.value=field.time;u.uAgit.value=field.agitation;
 }

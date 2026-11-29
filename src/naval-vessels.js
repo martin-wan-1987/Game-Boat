@@ -38,8 +38,10 @@ function deckTexture(S){return tex(4096,1024,(g,w,h)=>{
   }
   for(let i=0;i<1500;i++){g.fillStyle='rgba(20,23,25,.05)';g.fillRect((i*.6180339%1)*w,(i*.4142135%1)*h,8+i%15,1+i%5);}
   if(S.helipad){
-    const {x,radius:R}=S.helipad;g.strokeStyle='#d0cdc0';g.lineWidth=4;g.beginPath();g.arc(px(x),pz(0),R*h/(2*S.deckHalfWidth),0,TAU);g.stroke();
-    g.fillStyle='#d0cdc0';g.font='bold 95px Arial';g.textAlign='center';g.fillText('H',px(x),pz(0)+28);
+    const {x,radius:R}=S.helipad;
+    g.save();g.translate(px(x),pz(0));g.scale(w/S.length,h/(2*S.deckHalfWidth));
+    g.strokeStyle='#d0cdc0';g.lineWidth=.17;g.beginPath();g.arc(0,0,R,0,TAU);g.stroke();
+    g.fillStyle='#d0cdc0';g.fillRect(-1.55,-2.1,.46,4.2);g.fillRect(1.09,-2.1,.46,4.2);g.fillRect(-1.1,-.23,2.2,.46);g.restore();
     g.strokeStyle='#bda74e';g.lineWidth=5;g.beginPath();g.moveTo(px(-88),pz(0));g.lineTo(px(-57),pz(0));g.stroke();
   }
 });}
@@ -59,14 +61,27 @@ function materials(S){
   };
 }
 function rail(g,M,points,y,{height=1.05,spacing=3,radius=.045}={}){
+  const segments=[];
+  let perimeter=0;
   for(let i=0;i<points.length-1;i++){
-    const [a,b]=[points[i],points[i+1]],length=Math.hypot(b[0]-a[0],b[1]-a[1]),n=Math.ceil(length/spacing);
+    const [a,b]=[points[i],points[i+1]],length=Math.hypot(b[0]-a[0],b[1]-a[1]);
+    if(!length)continue;
+    segments.push({a,b,start:perimeter,length});
+    perimeter+=length;
     for(const h of [.5,1])tube(g,M,[a[0],y+height*h,a[1]],[b[0],y+height*h,b[1]],radius);
-    for(let j=0;j<n;j++){const f=j/n,x=a[0]+f*(b[0]-a[0]),z=a[1]+f*(b[1]-a[1]);tube(g,M,[x,y,z],[x,y+height,z],radius*1.35);}
+  }
+  const intervals=Math.ceil(perimeter/spacing);
+  const closed=points[0][0]===points.at(-1)[0]&&points[0][1]===points.at(-1)[1];
+  for(let i=0,segment=0;i<intervals+(closed?0:1)&&intervals>0;i++){
+    const along=perimeter*i/intervals;
+    while(segment+1<segments.length&&segments[segment+1].start<=along)segment++;
+    const {a,b,start,length}=segments[segment],t=(along-start)/length;
+    const x=a[0]+(b[0]-a[0])*t,z=a[1]+(b[1]-a[1])*t;
+    tube(g,M,[x,y,z],[x,y+height,z],radius*1.35);
   }
 }
-function windows(g,M,S){
-  for(const h of S.houses){
+function windows(g,M,S,houses=S.houses){
+  for(const h of houses){
     const y=h.y1-.95;
     const t=(y-h.y0)/(h.y1-h.y0),width=h.w0+(h.w1-h.w0)*t,length=h.l0+(h.l1-h.l0)*t;
     const sideTilt=Math.atan2((h.w0-h.w1)/2,h.y1-h.y0),frontTilt=Math.atan2((h.l0-h.l1)/2,h.y1-h.y0);
@@ -110,20 +125,48 @@ function vls(g,M,x,y,rows,cols){
     box(g,M.steel,x+i*1.36+.32,y+.35,z+.27,.2,.04,.08);
   }
 }
+function ledge(g,material,outline,y,thickness){
+  mesh(g,ringSolid([{y:y-thickness,points:outline},{y,points:outline}]).geometry,material);
+}
+function groundTackle(g,M,S,y){
+  const drum=S.beamWater*.039,stockX=S.length*.397;
+  for(const side of [-1,1]){
+    const z=S.deckHalfWidthAt(stockX,side)*.40*side;
+    mesh(g,new THREE.CylinderGeometry(drum*1.19,drum*1.35,drum*.4,12),M.grey,stockX,y+drum*.2,z);
+    mesh(g,new THREE.CylinderGeometry(drum*.92,drum,drum*.62,14),M.dark,stockX,y+drum*.66,z);
+    mesh(g,new THREE.CylinderGeometry(drum*1.1,drum*1.1,drum*.20,14),M.steel,stockX,y+drum*1.04,z);
+    const endX=S.length*.446,endZ=S.deckHalfWidthAt(endX,side)*.78*side;
+    const dx=endX-stockX,dz=endZ-z,links=Math.ceil(Math.hypot(dx,dz)/(drum*.72));
+    const race=box(g,M.grey,(stockX+endX)/2,y+.045,(z+endZ)/2,Math.hypot(dx,dz),.08,drum*.85);
+    race.rotation.y=-Math.atan2(dz,dx);
+    for(let i=1;i<=links;i++){
+      const f=i/links,link=mesh(g,new THREE.TorusGeometry(drum*.23,drum*.069,4,8),M.dark,stockX+dx*f,y+drum*.28,z+dz*f);
+      link.rotation.order='YXZ';link.rotation.y=race.rotation.y;link.rotation.x=i%2?Math.PI*.5:Math.PI*.12;link.scale.x=1.72;
+    }
+  }
+}
 function destroyerDetails(g,M,S){
   const D=S.deckY;
+  groundTackle(g,M,S,D);
   vls(g,M,43,D,8,8);vls(g,M,-26,D,6,8);
   const mastBase=S.bridgeRoof.y;
+  const bridge=S.houses[1],hangar=S.houses[2];
+  ledge(g,M.grey,chamferPlan(bridge.x,0,bridge.l1+1,bridge.w1+2,bridge.corner),bridge.y1,.32);
   mesh(g,ringSolid([{y:mastBase,points:chamferPlan(8,0,15,9,1.7)},{y:mastBase+14,points:chamferPlan(8,0,7,5,1.1)}]).geometry,M.grey);
+  const doorHeight=hangar.y1-D-.85,batter=(hangar.l0-hangar.l1)/(2*(hangar.y1-D));
+  const sternFace=y=>hangar.x-hangar.l0/2+(y-D)*batter;
   for(const side of [-1,1]){
     box(g,M.dark,8,23,side*4.65,6,.09,.10).rotation.x=side*.10;
     const panel=box(g,M.glass,9,20,side*4.97,5.5,4,.12);panel.rotation.x=side*.12;
     for(let x=-7;x<=20;x+=7)mesh(g,new THREE.SphereGeometry(.8,14,10),M.white,x,17.15,side*5.7);
     for(let x=-44;x<=-39;x+=2.6){const raft=mesh(g,new THREE.CylinderGeometry(.4,.4,1.75,12),M.white,x,D+2.3,side*8.25);raft.rotation.z=Math.PI/2;}
-    box(g,M.dark,-55,8.5,side*4.1,.07,5.2,6.2).rotation.y=Math.PI/2;
+    const doorY=D+doorHeight/2;
+    box(g,M.dark,sternFace(doorY)-.08,doorY,side*3.6,.12,doorHeight,6.7).rotation.z=-Math.atan(batter);
+    for(let y=D+.48;y<D+doorHeight;y+=.54)box(g,M.grey,sternFace(y)-.17,y,side*3.6,.10,.39,6.38);
+    for(const x of [-50,-46,-42])box(g,M.dark,x,D+4.25,side*7.83,2.65,1.6,.12).rotation.x=-side*.11;
   }
   for(const [x,top,l,w] of [[-9,22,13,12],[-37,16.7,9,11]]){
-    mesh(g,ringSolid([{y:12,points:chamferPlan(x,0,l,w,2)},{y:top,points:chamferPlan(x-1,0,l*.7,w*.7,1.5)}]).geometry,M.grey);
+    mesh(g,ringSolid([{y:D,points:chamferPlan(x+.35,0,l+1.6,w+2,2.1)},{y:12,points:chamferPlan(x,0,l,w,2)},{y:top,points:chamferPlan(x-1,0,l*.7,w*.7,1.5)}]).geometry,M.grey);
     box(g,M.dark,x-1,top+.03,0,l*.68,.08,w*.68);
     for(let z=-w*.3;z<w*.35;z+=.9)box(g,M.steel,x-1,top+.1,z,l*.65,.13,.14);
   }
@@ -136,19 +179,43 @@ function destroyerDetails(g,M,S){
 function battleshipDetails(g,M,S){
   const parent=g;g=new THREE.Group();parent.add(g);g.position.y=S.deckLift??0;
   const D=S.deckY-(S.deckLift??0);
+  groundTackle(g,M,S,D);
+  // Sister ships share the same staggered conning tower and paired oval uptakes.
+  for(const house of S.houses.slice(1)){
+    const top=house.y1-g.position.y;
+    const outline=chamferPlan(house.x,house.z,house.l1+2,house.w1+3.1,house.corner+1);
+    ledge(g,M.grey,outline,top,.38);
+    rail(g,M.steel,[...outline,outline[0]],top,{height:.95,spacing:2.7});
+  }
+  const oval=(x,length,width)=>Array.from({length:20},(_,i)=>{
+    const a=TAU*i/20;return [x+length*.5*Math.cos(a),width*.5*Math.sin(a)];
+  });
   for(const [x,y,l,w] of [[-4,27,12,9.5],[-40,23,10,9]]){
-    mesh(g,ringSolid([{y:8.7,points:chamferPlan(x,0,l,w,2)},{y,points:chamferPlan(x-1,0,l*.8,w*.88,2)}]).geometry,M.grey);
-    box(g,M.dark,x-1,y+.04,0,l*.65,.09,w*.62);
-    for(const side of [-1,1])for(let h=10;h<y;h+=1.6)tube(g,M.steel,[x-l*.37,h,side*w*.46],[x+l*.30,h,side*w*.46],.045);
+    const lip=oval(x-1,l*.85,w*.9);
+    mesh(g,ringSolid([{y:8.7,points:oval(x,l,w)},{y:y-1,points:oval(x-1,l*.79,w*.84)},{y:y-.78,points:lip},{y,points:lip}]).geometry,M.grey);
+    ledge(g,M.dark,oval(x-1,l*.77,w*.83),y+.05,.08);
+    for(const side of [-1,1]){
+      tube(g,M.grey,[x+.9,10,side*w*.40],[x-.75,y+1,side*w*.4],.28);
+      for(let h=12;h<y-2;h+=2.5)tube(g,M.steel,[x-l*.27,h,side*w*.43],[x+l*.18,h,side*w*.43],.06);
+    }
   }
   for(const side of [-1,1]){
-    for(const [x,y,l] of [[26,13.35,33],[24,18.05,27],[24,23.9,23],[-29,10.7,52]])rail(g,M.steel,[[x-l/2,side*9],[x+l/2,side*9]],y);
+    const catwalk=chamferPlan(-27,side*8.3,39,2.6,.7);
+    ledge(g,M.grey,catwalk,10.7,.4);rail(g,M.steel,[[-46,side*9.6],[-8,side*9.6]],10.7);
     for(const x of [-38,-25])for(let j=0;j<4;j++){
       const launcher=box(g,M.grey,x,12,side*(7.4+j*.82),7,1.0,.75);launcher.rotation.z=.1;
       box(g,M.dark,x+3.55,12.33,side*(7.4+j*.82),.09,.75,.65);
     }
-    const boat=mesh(g,new THREE.CapsuleGeometry(1,6,4,12),M.white,-54,10,side*9.4);boat.rotation.z=Math.PI/2;boat.scale.z=.62;
-    tube(g,M.steel,[-56,10,side*10],[-56,16,side*10],.1);tube(g,M.steel,[-56,16,side*10],[-50,14,side*12],.08);
+    const tenderX=-53.6,tenderZ=side*9.8;
+    const tenderPlan=(l,w)=>[[.53,0],[.20,.46],[-.25,.50],[-.46,.32],[-.46,-.32],[-.25,-.50],[.20,-.46]].map(([a,b])=>[tenderX+a*l,tenderZ+b*w]);
+    mesh(g,ringSolid([{y:10,points:tenderPlan(8.4,1.1)},{y:11,points:tenderPlan(9.5,2.45)}]).geometry,M.white);
+    ledge(g,M.dark,tenderPlan(8.8,1.94),11.06,.06);
+    box(g,M.grey,tenderX-.2,11.38,tenderZ,2.8,.66,1.4);
+    for(const dx of [-2.7,2.7]){
+      tube(g,M.steel,[tenderX+dx,8.7,side*7.6],[tenderX+dx,13.8,side*8.3],.19);
+      tube(g,M.steel,[tenderX+dx,13.8,side*8.3],[tenderX+dx,14.2,tenderZ],.14);
+      tube(g,M.dark,[tenderX+dx,14.2,tenderZ],[tenderX+dx,11,tenderZ],.045);
+    }
     for(let x=-49;x<48;x+=7.5){const raft=mesh(g,new THREE.CylinderGeometry(.45,.45,1.9,12),M.white,x,9.5,side*12.4);raft.rotation.z=Math.PI/2;}
   }
   // Lattice masts, radar dishes and yards; all stay on the same tower datum.
@@ -166,24 +233,49 @@ function battleshipDetails(g,M,S){
 }
 function pilotDetails(g,M,S){
   const D=S.deckY;
-  // Heavy shoulder fenders and diagonal rub strips, as on the real 48.
+  const cabin=S.houses[0];
+  const roof=chamferPlan(cabin.x,0,cabin.l1+.46,cabin.w1+.40,.52);
+  ledge(g,M.rubber,roof,cabin.y1+.035,.10);
+  ledge(g,M.grey,roof,cabin.y1+.125,.09);
+  const label=tex(512,128,(c,w,h)=>{
+    c.fillStyle='#d6a634';c.fillRect(0,0,w,h);c.fillStyle='#19252c';
+    c.font='bold 90px Arial';c.textAlign='center';c.fillText('PILOT',w/2,98);
+  });
+  const lettering=new THREE.MeshStandardMaterial({map:label,roughness:.6});
+  // The longitudinal grab rails leave the boarding strip accessible on both sides.
   for(const side of [-1,1]){
     const edge=S.deckOutline.filter(p=>p[1]*side>=0);
     for(let i=0;i<edge.length-1;i++)tube(g,M.rubber,[edge[i][0],D,edge[i][1]],[edge[i+1][0],D,edge[i+1][1]],.15);
     for(let x=-6;x<5;x+=1.2){const z=side*(S.deckHalfWidthAt(x,side)-.12);tube(g,M.rubber,[x+.35,D-.05,z],[x-.3,-.07,z],.09);}
-    const label=tex(512,128,(c,w,h)=>{c.fillStyle='#d6a634';c.fillRect(0,0,w,h);c.fillStyle='#19252c';c.font='bold 90px Arial';c.textAlign='center';c.fillText('PILOT',w/2,98);});
-    const plate=mesh(g,new THREE.PlaneGeometry(2,.5),new THREE.MeshStandardMaterial({map:label,roughness:.6}),-1,2.1,side*1.43);if(side<0)plate.rotation.y=Math.PI;
+    const plate=mesh(g,new THREE.PlaneGeometry(2,.5),lettering,-1,2.1,side*1.43);if(side<0)plate.rotation.y=Math.PI;
     box(g,M.dark,-3.5,2.45,side*1.32,.65,1.6,.06);
+    tube(g,M.steel,[-3.4,3.1,side*1.56],[1.38,3.1,side*1.56],.033);
+    for(const x of [-3.37,-1.5,.1,1.36])tube(g,M.steel,[x,3.03,side*1.32],[x,3.1,side*1.56],.025);
+    tube(g,M.rubber,[-6,D-.16,side*2.10],[-2.2,D-.16,side*2.10],.13);
+    // Stainless recovery frame and transom rail around the aft working deck.
+    tube(g,M.steel,[-6.35,D,side*1.64],[-6.11,2.82,side*1.55],.052);
+    tube(g,M.steel,[-5.68,D,side*1.64],[-6.11,2.82,side*1.55],.035);
+    const vent=box(g,M.dark,-2.94,2.06,side*1.43,.58,.28,.048);
+    for(let j=-1;j<=1;j++)box(g,M.steel,vent.position.x,2.06+j*.064,side*1.46,.51,.024,.032);
     for(const x of [-2.2,-.7,.8]){
       tube(g,M.steel,[x,2.9,side*1.46],[x+.23,3.25,side*1.46],.018);
       tube(g,M.steel,[x,3.08,side*1.46],[x+.42,3.08,side*1.46],.013);
     }
   }
-  box(g,M.grey,3.2,1.62,0,2.4,.42,2.2);box(g,M.dark,3.1,1.86,0,1,.05,.9);
+  mesh(g,ringSolid([
+    {y:D,points:chamferPlan(3.05,0,3.12,2.35,.42)},
+    {y:D+.42,points:chamferPlan(2.84,0,2.65,1.84,.38)}
+  ]).geometry,M.grey);
+  box(g,M.rubber,3.1,D+.44,0,1.08,.046,.94);
+  box(g,M.glass,3.1,D+.47,0,.95,.04,.80);
+  tube(g,M.steel,[-6.11,2.82,-1.55],[-6.11,2.82,1.55],.052);
   tube(g,M.steel,[-1.8,3.75,0],[-1.8,6.25,0],.046);
   for(const z of [-.7,.7]){tube(g,M.steel,[-1.8,4.9,z],[-1.8,6.6,z],.017);tube(g,M.steel,[-2.3,4.9,z],[-1.3,4.9,z],.025);}
   const spin=new THREE.Group();spin.position.set(-1.8,4.55,0);spin.userData.dynamic=true;box(spin,M.white,0,0,0,.23,.18,1.2);bakeStatic(spin);g.add(spin);
   mesh(g,new THREE.SphereGeometry(.23,12,10),M.white,-2.5,3.96,0);
+  const raft=mesh(g,new THREE.CapsuleGeometry(.22,.62,3,10),M.white,-2.83,4.12,.64);
+  raft.rotation.z=Math.PI/2;
+  for(const dx of [-.21,.21])tube(g,M.rubber,[-2.83+dx,4.12,.64],[-2.83+dx+.043,4.12,.64],.232);
   for(const z of [-1.15,1.15])mesh(g,new THREE.SphereGeometry(.06,8,6),M.glow,1.1,3.72,z);
   box(g,M.dark,-6.9,1.02,0,1.25,.16,2.4);rail(g,M.steel,[[-7.35,-1.2],[-7.35,1.2]],1.1,{height:.72,spacing:.6,radius:.022});
   for(let i=0;i<5;i++)tube(g,M.steel,[-6.2,.3+i*.2,-1.9],[-6.2,.3+i*.2,-1.55],.026);
@@ -203,7 +295,7 @@ export function createNavalVessel(S,{quality='high',decorate=details[S.id],glazi
   const propulsion=buildPropulsion(S);g.add(propulsion.group);const weapons=new WeaponBattery(S.weapons,S.battery);g.add(weapons.group);
   bakeStatic(g);g.userData={vessel:S,loft,patches,propulsion,weapons,...animated};return g;
 }
-export const createDestroyer=opts=>createNavalVessel(DESTROYER,opts);
+export const createDestroyer=opts=>createNavalVessel(DESTROYER,{glazing:(g,M,S)=>windows(g,M,S,[S.houses[1]]),...opts});
 export const createBattleship=opts=>createNavalVessel(BATTLESHIP,opts);
 export const createPilot=opts=>createNavalVessel(PILOT,opts);
 export {mesh,box,tube,rail,battleshipDetails};

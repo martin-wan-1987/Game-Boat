@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { SHIP } from './carrier-layout.js';
 const STRUCTURAL_LIMITS={rollElastic:24,rollFailure:38,pitchElastic:12};
+export const GROUNDING_SECONDS=75;
 
 export class DamageModel {
   constructor(vessel=SHIP) {
@@ -32,6 +33,7 @@ export class DamageModel {
     this._v = new THREE.Vector3();
     this._lossPoint = new THREE.Vector3(...vessel.lossPoint);
     this._lastFireSpawn = 0;
+    this.grounding=null;
   }
 
   reset() {
@@ -44,6 +46,7 @@ export class DamageModel {
     this._lastFireSpawn = 0;
     this.smokeAcc = 0;
     this.emberAcc = 0;
+    this.grounding=null;
   }
 
   log(msg, t) {
@@ -60,6 +63,36 @@ export class DamageModel {
     this.log(`陨石碎块命中 · 完整度 -${loss.toFixed(1)}`,time);
   }
 
+  /** The requested 75 s loss is a scenario rule, separate from free-floating
+   * hydrodynamics. Contact starts it once; waves and repeated contact cannot
+   * heal, restart or accelerate this clock. */
+  ground(ship,contact,time){
+    if(this.grounding||this.state==='lost')return false;
+    const S=this.vessel,start=ship.position.clone(),rotation=ship.quaternion.clone();
+    const local=contact.point.clone().sub(start).applyQuaternion(rotation.clone().invert());
+    const endRotation=rotation.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.sign(local.z)*.18,0,-.07)));
+    let top=-Infinity;
+    for(const x of [-S.length/2,S.length/2])for(const y of [-S.draft,S.superstructure.topY])for(const z of [-S.deckHalfWidth,S.deckHalfWidth]){
+      top=Math.max(top,new THREE.Vector3(x,y,z).sub(ship.cg).applyQuaternion(endRotation).y);
+    }
+    this.grounding={startedAt:time,start,rotation,endRotation,endY:Math.min(start.y-15,-top-12),initialFlood:this.flood,initialIntegrity:Math.min(this.integrity,20)};
+    this.integrity=this.grounding.initialIntegrity;this.state='sinking';
+    ship.velocity.set(0,0,0);ship.omega.set(0,0,0);ship.throttle=0;ship.rudder=0;
+    this.log('触礁！船体破损 · 75 秒后沉没',time);
+    return true;
+  }
+  groundingRemaining(time){return this.grounding?Math.max(0,GROUNDING_SECONDS-(time-this.grounding.startedAt)):0;}
+  settleGrounding(ship,time){
+    const g=this.grounding,u=Math.max(0,Math.min(1,(time-g.startedAt)/GROUNDING_SECONDS)),s=u*u*(3-2*u);
+    ship.position.copy(g.start);ship.position.y=g.start.y+(g.endY-g.start.y)*s;
+    ship.quaternion.slerpQuaternions(g.rotation,g.endRotation,s);
+    ship.velocity.set(0,(g.endY-g.start.y)*6*u*(1-u)/GROUNDING_SECONDS,0);ship.omega.set(0,0,0);
+    ship.throttle=0;ship.rudder=0;
+    this.flood=g.initialFlood+(1-g.initialFlood)*u;ship.flood=this.flood;
+    this.integrity=g.initialIntegrity*(1-u);
+    if(u>=1&&this.state!=='lost'){this.state='lost';this.lostAt=g.startedAt+GROUNDING_SECONDS;this.log('触礁沉没',this.lostAt);}
+  }
+
   /**
    * @param {number} dt
    * @param {object} ship   physics body
@@ -68,6 +101,9 @@ export class DamageModel {
    * @param {number} time
    */
   update(dt, ship, waveField, particles, time) {
+    if(this.grounding){
+      this.settleGrounding(ship,time);this.emitSmoke(dt,ship,waveField,particles,time);return;
+    }
     const att = ship.attitude;
     const rollDeg = Math.abs(att.roll) * 57.2958;
     const pitchDeg = Math.abs(att.pitch) * 57.2958;

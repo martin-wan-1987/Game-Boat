@@ -6,6 +6,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 
 import { WaveField, makeWaveUniforms, applyWaveUniforms } from './waves.js';
 import { Ocean } from './ocean.js';
@@ -53,25 +54,17 @@ function detectQuality() {
   return 'medium';
 }
 
-/* Runtime quality governor. The preset picks a starting point; the hardware
- * reality is measured, not assumed. While the frame time stays above ~26 ms
- * (below ~38 fps) the *render* load steps down one notch at a time —
- * resolution, then shadows, then bloom, then ocean tessellation. The
- * simulation is never touched, and quality only steps down, so it cannot
- * oscillate. Each step reports itself in the log so a drop is never a
- * mystery to the player. */
-const DOWNGRADES = [
-  (g) => g.applyPixelRatio(1.5),
-  (g) => g.applyShadow(2048),
-  (g) => g.applyPixelRatio(1.25),
-  (g) => g.applyShadow(1024),
-  (g) => g.applyBloom(false),
-  (g) => g.applyPixelRatio(1.0),
-  (g) => g.applyShadow(0),
-  (g) => g.applyOceanSeg(384),
-  (g) => g.applyOceanSeg(320),
-  (g) => g.applyOceanSeg(224),
+// One cost ladder. The city shares the screen resolution with the open sea,
+// but doesn't use its shadow map, ocean mesh or bloom pipeline.
+const seaLimits = [
+  ['applyPixelRatio', 1.5], ['applyShadow', 2048],
+  ['applyPixelRatio', 1.25], ['applyShadow', 1024],
+  ['applyPixelRatio', 1], ['applyOceanSeg', 384],
+  ['applyBloom', false], ['applyOceanSeg', 320],
+  ['applyPixelRatio', .875], ['applyOceanSeg', 224],
+  ['applyShadow', 0], ['applyPixelRatio', .75],
 ];
+const qualityLimits = {sea:seaLimits, city:seaLimits.filter(([method])=>method==='applyPixelRatio')};
 
 /* ------------------------------------------------------------------ *
  * App
@@ -92,10 +85,10 @@ class Game {
     this.lostAt = null;
     this.resultShown = false;
     this.alertFired = false;
-    // quality-governor state (frame-time EMA + ladder cursor)
-    this._emaFrame = 0.016;
+    this._qualityScene = 'sea';
+    this._qualitySteps = {sea:0,city:0};
     this._govT = 0;
-    this._govIdx = 0;
+    this._govFrames = 0;
     this._govDone = false;
   }
 
@@ -296,9 +289,13 @@ class Game {
   }
 
   buildPost() {
-    const target=new THREE.WebGLRenderTarget(innerWidth,innerHeight,{type:THREE.HalfFloatType,depthBuffer:true,
-      depthTexture:new THREE.DepthTexture(innerWidth,innerHeight)});
+    const {width,height}=this.renderer.domElement;
+    const target=new THREE.WebGLRenderTarget(width,height,{type:THREE.HalfFloatType,depthBuffer:true,
+      depthTexture:new THREE.DepthTexture(width,height)});
     this.composer = new EffectComposer(this.renderer,target);
+    // All passes consume the actual drawing-buffer dimensions, including the
+    // integer rounding performed by WebGLRenderer at fractional display scales.
+    this.composer.setPixelRatio(1);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.atmosphere=new AtmospherePass(this.camera,this.skySys.clouds,this.skySys.sunLight,this.searchlightUniforms);this.composer.addPass(this.atmosphere);
     if (this.q.bloom) {
@@ -308,6 +305,9 @@ class Game {
       this.composer.addPass(this.bloom);
     }
     this.composer.addPass(new OutputPass());
+    // Renderer MSAA covers the direct-to-screen city. The sea renders into
+    // a single-sample HDR target, so resolve its silhouettes in display space.
+    this.composer.addPass(new FXAAPass());
 
     this.input = new Input(this.renderer.domElement, {
       onOrbit: (dx, dy) => {
@@ -347,7 +347,7 @@ class Game {
     this.audio.init();
     this.audio.resume();
     this.screens.setNight(this.manualNight,mode);
-    this.hud.pushLog(mode==='random'?'启航 · 随机海况 · 昼夜自动交替':'启航 · 普通模式 · 自由航行', 0);
+    this.hud.pushLog(mode==='random'?'启航 · 开放海况 · 随机海况':'启航 · 开放海况 · 自由航行', 0);
     this.hud.pushLog('恶劣海况 · 四面交叉涌浪约 5–6 米', 0);
   }
 
@@ -369,6 +369,7 @@ class Game {
     this.shipMesh.userData.weapons.reset();this.input.release();
     this.shipMesh.userData.periscope?.reset();this.particles.reset();this.islands.sprayDebt=0;
     this.time = 0;
+    this.lostAt=null;this.resultShown=false;
     this.alertFired = false;
     this.hud.setThrottle(0);
     this.input.setThrottle(0);
@@ -389,14 +390,11 @@ class Game {
   }
 
   fireTsunami(tierId) {
-    if (!this.running||this.mode!=='free') return;
-    // Free mode: fire as often as you like. A new event REPLACES the wave
-    // train that is still running — the manager replaces its packet set, so
-    // there is no state to clean up here.
+    if (!this.running||this.paused||this.showHelp||this.damage.grounding) return;
     const tier = TSUNAMI_TIERS[tierId];
     if (!tier) return;
     this.tsunami.trigger(tierId, this.phys, this.time);
-    this.hud.pushLog(`探测到${tier.label} · 浪高 ${this.tsunami.height.toFixed(1)} m`, this.time);
+    this.hud.pushLog(`风暴将至 · ${tier.label} ${this.tsunami.height.toFixed(1)} m 已加入浪群`, this.time);
     this.audio.alarm(tier.danger >= 0.7 ? 2 : 1);
     this.alertFired = true;
   }
@@ -456,7 +454,8 @@ class Game {
   }
   cameraView(){
     const optic=this.shipMesh.userData.periscope,bridgeOptic=optic?.mirrorView(this.rig.mode)??false;
-    return {bridgeOptic,bridgeEye:bridgeOptic?optic.localEye(this.shipMesh,new THREE.Vector3()).toArray():null};
+    return {bridgeOptic,bridgeEye:bridgeOptic?optic.localEye(this.shipMesh,new THREE.Vector3()).toArray():null,
+      waveDistance:this.tsunami.distanceToCrest(this.shipMesh.position)};
   }
 
   setCamera(mode) {
@@ -488,29 +487,42 @@ class Game {
     this.render();
   }
 
-  /** Step the render quality down when the measured frame time says the
-   *  hardware cannot deliver the preset. See DOWNGRADES. */
+  /** Price each scene independently from two seconds of active foreground frames. */
   govern(raw, dt) {
-    this._emaFrame += (raw - this._emaFrame) * 0.04;
     if (!this.running || this._govDone) return;
-    this._govT += dt;
-    if (this._govT < 2 || this._emaFrame < 0.026) return;
+    const scene=this.mode==='city'?'city':'sea', limits=qualityLimits[scene];
+    if (this._qualityScene!==scene) {
+      this._qualityScene=scene;
+      const applied=limits.slice(0,this._qualitySteps[scene]);
+      const cap=applied.findLast(([method])=>method==='applyPixelRatio')?.[1]??this.q.pixelRatio;
+      this.applyPixelRatio(cap);
+      this._govT=0;
+      this._govFrames=0;
+    }
+    if(this.paused || this.showHelp || document.hidden || this._qualitySteps[scene]===limits.length) return;
+    // A single tab resume / shader stall must not masquerade as sustained GPU load.
+    this._govT+=Math.min(raw,.05);
+    this._govFrames++;
+    if(this._govT<2) return;
+    const average=this._govT/this._govFrames;
     this._govT = 0;
-    while (this._govIdx < DOWNGRADES.length) {
-      if (DOWNGRADES[this._govIdx++](this)) {
-        this.hud.pushLog(`性能保护 · 已自动调整画质 (${this._govIdx}/${DOWNGRADES.length})`, this.time);
+    this._govFrames=0;
+    if(average<.026) return;
+    while (this._qualitySteps[scene]<limits.length) {
+      const [method,value]=limits[this._qualitySteps[scene]++];
+      if (this[method](value)) {
+        if(scene==='sea') this.hud.pushLog('性能保护 · 已自动调整画质', this.time);
         return;
       }
     }
-    this._govDone = true;      // ladder exhausted; stop checking
   }
 
   applyPixelRatio(r) {
-    if (r >= this.renderer.getPixelRatio()) return false;
+    r=Math.min(window.devicePixelRatio,this.q.pixelRatio,r);
+    if (r === this.renderer.getPixelRatio()) return false;
     this.renderer.setPixelRatio(r);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.composer?.setSize(window.innerWidth, window.innerHeight);
-    this.bloom?.setSize(window.innerWidth, window.innerHeight);
+    const {width,height}=this.renderer.domElement;
+    this.composer?.setSize(width,height);
     this.particles.setPixelRatio(r);
     for(const v of Object.values(this.vessels))v.waterFX.resize(innerHeight,r);
     return true;
@@ -548,11 +560,18 @@ class Game {
     // single source of truth for the engine order is the Input state, which
     // both the keyboard and the draggable telegraph write into
     this.phys.throttle = this.input.throttle;
+    this.phys.waterEntries.length=0;
     const anchorBefore = this.phys.anchor.phase;
     while (this.acc >= h && sub < 6) {
-      this.phys.rudder = this.input.rudder;
-      this.phys.step(h, this.field);
-      this.islands.collide(this.phys,h);
+      if(this.damage.grounding)this.damage.settleGrounding(this.phys,this.time);
+      else {
+        this.phys.rudder = this.input.rudder;
+        this.phys.step(h, this.field);
+        const contact=this.islands.contact(this.phys);
+        if(contact&&this.damage.ground(this.phys,contact,this.time)){
+          this.input.setThrottle(0);this.input.release();this.rig.addShake(.6);this.audio.hit(1);
+        }
+      }
       this.acc -= h;
       sub++;
     }
@@ -638,11 +657,9 @@ class Game {
     // ambient wave field grows up to ~1.7× (field.agitation), while the
     // tsunami packet itself is untouched, so the mean sea level holds and
     // the event reads as one train pushing through a rising sea.
-    const waveStorm = this.tsunami.tier?.storm ?? 1;
     const stormTarget = this.damage.state === 'sinking' || this.damage.state === 'lost'
       ? 1
-      : this.tsunami.state === 'active' ? waveStorm
-        : this.tsunami.state === 'inbound' ? Math.max(.42, .65 * waveStorm) : .42;
+      : Math.max(this.tsunami.stormTarget,this.meteors.active ? .86 : .42);
     this.storm += (stormTarget - this.storm) * (1 - Math.exp(-dt * 0.13));
     this.field.agitation += (1 - this.field.agitation)
       * (1 - Math.exp(-dt * 0.13));
@@ -730,8 +747,8 @@ class Game {
     const t = this.tsunami;
     const capsized = this.damage.flood > 0.5 || this.phys.capsized;
     this.screens.showResult({
-      title: capsized ? '舰 体 倾 覆' : '舰 体 沉 没',
-      sub: capsized
+      title: this.damage.grounding?'触 礁 沉 没':capsized ? '舰 体 倾 覆' : '舰 体 沉 没',
+      sub: this.damage.grounding?'舰体触礁破损，持续进水，75 秒后沉没。':capsized
         ? '横摇超过复原力矩极限，飞行甲板边缘入水，舰体丧失稳性。'
         : '大量进水导致储备浮力耗尽，舰体缓慢下沉。',
       roll: t.peakRoll * 57.2958,
@@ -760,8 +777,8 @@ class Game {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer?.setSize(w, h);
-    this.bloom?.setSize(w, h);
+    const {width,height}=this.renderer.domElement;
+    this.composer?.setSize(width,height);
     this.waterReflection.resize(Math.ceil(w * 0.5), Math.ceil(h * 0.5));
     for(const v of Object.values(this.vessels))v.waterFX.resize(h,this.renderer.getPixelRatio());
   }

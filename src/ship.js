@@ -454,6 +454,71 @@ function railing(parent,mats,points,y,spacing=3.8) {
 function deckShape() {
   const shape=new THREE.Shape();DECK_OUTLINE.forEach(([x,z],i)=>i?shape.lineTo(x,z):shape.moveTo(x,z));shape.closePath();return shape;
 }
+// Each section meets the hull loft. At an elevator, the section turns
+// inboard under the platform and exposes the hangar wall and its sill.
+function buildDeckSides(g,mats) {
+  const Y=SHIP.deckY, skin=[];
+  const quad=(a,b,c,d)=>skin.push(...a,...b,...c,...c,...b,...d);
+  const lowerEdge=(x,side)=>hullPoint((x+HALF_L)/SHIP.length,
+    0.83-0.39*THREE.MathUtils.smoothstep(x,HALF_L-27,HALF_L),side).toArray();
+  const rim=(x,side)=>[x,Y-1.56,side*deckHalfWidth(x,side)];
+  for(const side of [-1,1]) {
+    const elevators=LAYOUT.elevators.filter(e=>e.side===side);
+    const stations=[...new Set([
+      ...DECK_OUTLINE.filter(([,z])=>side*z>0).map(([x])=>x),
+      ...SHIP.hullStations.map(([t])=>t*SHIP.length-HALF_L),
+      ...elevators.flatMap(e=>[e.x-e.length/2,e.x+e.length/2]),
+    ])].sort((a,b)=>a-b);
+    for(let i=1;i<stations.length;i++){
+      const a=stations[i-1],b=stations[i],mid=(a+b)/2;
+      const inLift=elevators.some(e=>Math.abs(mid-e.x)<e.length/2);
+      if(!inLift)quad(rim(a,side),lowerEdge(a,side),rim(b,side),lowerEdge(b,side));
+      const edgeA=rim(a,side),edgeB=rim(b,side);
+      const length=Math.hypot(b-a,edgeB[2]-edgeA[2]),angle=-Math.atan2(edgeB[2]-edgeA[2],b-a);
+      const railZ=(edgeA[2]+edgeB[2])/2;
+      const catwalk=box(g,mats.dark,mid,Y-.85,railZ,length,.24,1.15);
+      catwalk.rotation.y=angle;
+      const net=mesh(g,new THREE.PlaneGeometry(length,1.7),mats.net,mid,Y-.55,railZ+side*.6);
+      net.rotation.order='YXZ';net.rotation.set(-Math.PI/2,angle,0);
+    }
+    for(const e of elevators) {
+      const wallZ=e.z-side*(e.width/2-0.4),outerZ=e.z+side*e.width/2;
+      const low=Y-10.4,high=Y-2.4;
+      box(g,mats.dark,e.x,(low+high)/2,wallZ,e.length,high-low,.35);
+      box(g,mats.steel,e.x,low,wallZ+side*.65,e.length,.43,2);
+      for(let y=low+.6;y<high;y+=.58)
+        box(g,mats.steel,e.x,y,wallZ+side*.2,e.length-.9,.07,.09);
+      for(const direction of [-1,1]) {
+        const x=e.x+direction*e.length/2;
+        quad(rim(x,side),lowerEdge(x,side),[x,high,wallZ],[x,low,wallZ]);
+        strut(g,mats.grey,[x,low,wallZ],[x,Y-1.6,outerZ],.28);
+        box(g,mats.grey,x,(high+low)/2,wallZ+side*.26,.55,high-low,.45);
+      }
+      // Rib the underside of each raised platform, visible from the broadside.
+      for(let x=e.x-e.length*.4;x<e.x+e.length*.45;x+=e.length*.2)
+        box(g,mats.steel,x,Y-1.7,e.z,.31,.45,e.width);
+    }
+  }
+  // The bluff flight-deck lip closes into the fine bow; the two pale
+  // projecting ramps and the shadow below it read distinctly head-on.
+  const bow=HALF_L;
+  quad(rim(bow,-1),lowerEdge(bow,-1),rim(bow,1),lowerEdge(bow,1));
+  const bowRoll=mesh(g,new THREE.CylinderGeometry(.55,.55,deckHalfWidth(bow,1)+deckHalfWidth(bow,-1),16),mats.grey,bow,Y-.6,0);
+  bowRoll.rotation.x=Math.PI/2;
+  for(const cat of CATAPULT_FRAMES.slice(0,2)){
+    const z=cat.end[1],length=4.6,dip=-.27;
+    const nose=box(g,mats.white,bow+.65,Y-.65,z,length,.26,2.45);
+    nose.rotation.z=dip;
+    for(const edge of [-1,1]){
+      const zz=z+edge*1.53;
+      strut(g,mats.steel,[bow-.95,Y-.72,zz],[bow+2.9,Y-1.65,zz],.09);
+      strut(g,mats.grey,[bow-.8,Y-2.1,zz],[bow+2.9,Y-1.65,zz],.08);
+    }
+  }
+  const plating=new THREE.BufferGeometry();
+  plating.setAttribute('position',new THREE.Float32BufferAttribute(skin,3));plating.computeVertexNormals();
+  mesh(g,plating,mats.underside);
+}
 function buildDeck(mats) {
   const g=new THREE.Group(),shape=deckShape();
   const top=new THREE.ShapeGeometry(shape);
@@ -463,35 +528,7 @@ function buildDeck(mats) {
   const ids=top.index.array;for(let i=0;i<ids.length;i+=3){const t=ids[i];ids[i]=ids[i+2];ids[i+2]=t;}top.computeVertexNormals();
   mesh(g,top,mats.deckTop);
   const slab=new THREE.ExtrudeGeometry(shape,{depth:1.5,bevelEnabled:false});slab.rotateX(Math.PI/2);slab.translate(0,SHIP.deckY-0.06,0);mesh(g,slab,mats.grey);
-  // Closed sloping overhang plating from the actual hull to the deck outline.
-  for(const side of [1,-1]) {
-    const edge=side>0?DECK_OUTLINE.slice(0,15):DECK_OUTLINE.slice(15).concat([DECK_OUTLINE[0]]);
-    for(let i=0;i<edge.length-1;i++) {
-      const a=edge[i],b=edge[i+1],verts=[];
-      for(const [x,z] of [a,b]) {
-        const t=THREE.MathUtils.clamp((x+HALF_L)/SHIP.length,0,1),p=hullPoint(t,0.83,side);
-        verts.push(x,SHIP.deckY-1.55,z,p.x,p.y,p.z);
-      }
-      const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));geo.setIndex(side>0?[0,1,2,2,1,3]:[0,2,1,2,3,1]);geo.computeVertexNormals();
-      // Reuse a dedicated material for the whole non-UV underside stream.
-      mesh(g,geo,mats.underside);
-      const length=Math.hypot(b[0]-a[0],b[1]-a[1]);
-      const catwalk=box(g,mats.dark,(a[0]+b[0])/2,SHIP.deckY-0.85,(a[1]+b[1])/2,length,0.24,1.15);
-      catwalk.rotation.y=-Math.atan2(b[1]-a[1],b[0]-a[0]);
-      if(length>1){const net=mesh(g,new THREE.PlaneGeometry(length,1.7),mats.net,(a[0]+b[0])/2,SHIP.deckY-0.55,(a[1]+b[1])/2+side*0.6);net.rotation.set(-Math.PI/2,-Math.atan2(b[1]-a[1],b[0]-a[0]),0);}
-    }
-    for(let x=-153;x<146;x+=12) {
-      const p=hullPoint((x+HALF_L)/SHIP.length,0.79,side),z=side*(deckHalfWidth(x,side)-0.6);
-      strut(g,mats.dark,p.toArray(),[x,SHIP.deckY-1.8,z],0.28,6);
-    }
-  }
-  for(const e of LAYOUT.elevators) {
-    box(g,mats.grey,e.x,SHIP.deckY-0.76,e.z,e.length,1.3,e.width);
-    for(const x of [e.x-e.length/2,e.x+e.length/2])strut(g,mats.steel,[x,8,e.z+e.side*e.width/2],[x,SHIP.deckY-1,e.z+e.side*e.width/2],0.32);
-    const p=hullPoint((e.x+HALF_L)/SHIP.length,0.78,e.side);
-    box(g,mats.black,e.x,13,p.z+e.side*0.25,e.length-1.6,7,0.2);
-    for(let y=10.3;y<=16;y+=0.48)box(g,mats.steel,e.x,y,p.z+e.side*0.4,e.length-1.6,0.035,0.2);
-  }
+  buildDeckSides(g,mats);
   // Deflectors are lowered when there are no aircraft, keeping the deck walkable.
   for(const cat of CATAPULT_FRAMES) {
     const {deflector:[x,z],tangent:t,normal:n}=cat,def=LAYOUT.deflector;
@@ -565,10 +602,14 @@ function buildIsland(mats) {
     for(let n=0;n<12;n++)box(g,mats.steel,sx+n*0.32,y-4.2+n*0.35,sz,0.37,0.09,1.1);
     for(const side of [-1,1])strut(g,mats.grey,[sx,y-3.2,sz+side*0.6],[sx+3.8,y+1,sz+side*0.6],0.055);
   }
+  const numerals=canvasTex(512,256,(c,w,h)=>{
+    c.font='bold 246px Arial'; c.textAlign='center'; c.textBaseline='middle';
+    c.fillStyle='#343d42'; c.fillText(SHIP.number,w/2+7,h*.54+6);
+    c.fillStyle='#ecede5'; c.fillText(SHIP.number,w/2,h*.54);
+  });
+  const islandNumber=new THREE.MeshStandardMaterial({name:'Enterprise island number',map:numerals,alphaTest:.4,roughness:.74});
   for(const side of [-1,1]) {
-    const label=canvasTex(512,256,(c,w,h)=>{c.fillStyle='#90979a';c.fillRect(0,0,w,h);c.font='bold 190px Arial';c.textAlign='center';c.textBaseline='middle';c.lineWidth=5;c.strokeStyle='#4c565b';c.strokeText(SHIP.number,w/2,h/2);c.fillStyle='#e1e4df';c.fillText(SHIP.number,w/2,h/2);});
-    const m=new THREE.MeshPhysicalMaterial({name:`Island ${SHIP.number} ${side}`,map:label,roughness:0.64,clearcoat:0.18});
-    mesh(g,new THREE.PlaneGeometry(13.8,5.1),m,cx+2,shoulder.y-2.65,cz+side*(shoulder.width/2-0.32)).rotation.y=side>0?0:Math.PI;
+    mesh(g,new THREE.PlaneGeometry(12.2,5.3),islandNumber,cx+2,shoulder.y-2.65,cz+side*(shoulder.width/2-0.32)).rotation.y=side>0?0:Math.PI;
     for(let y=Y+2;y<Y+13;y+=0.65)strut(g,mats.steel,[cx-l/2+2,y,cz+side*(d/2+0.25)],[cx-l/2+3.1,y,cz+side*(d/2+0.25)],0.06);
     for(const x of [cx-l/2+2,cx-l/2+3.1])strut(g,mats.steel,[x,Y+1,cz+side*(d/2+0.25)],[x,Y+13,cz+side*(d/2+0.25)],0.08);
   }
@@ -673,11 +714,24 @@ function buildFittings(mats) {
     for(const s of [-1,1]){const f=box(anchor,mats.steel,s*1.45,-1.7,0,0.9,1.1,0.4);f.rotation.z=s*0.55;}
     g.add(anchor);
   }
-  // Enterprise fantail is recessed below the round-down, with closed rear bulkhead.
-  box(g,mats.grey,-HALF_L-0.7,9.5,0,1.0,1.3,34);
-  box(g,mats.dark,-HALF_L-0.75,13.1,0,0.2,5.5,25);
-  for(const z of [-13,-6,0,6,13])box(g,mats.grey,-HALF_L-1,13.1,z,0.3,5.8,0.3);
-  railing(g,mats,[[-HALF_L-1.1,-17],[-HALF_L-1.1,17]],10.2,2.5);
+  // Cut-back galleries beneath the transom. The two decks step in towards
+  // the waterline and follow the stern breadth at each attachment height.
+  const stern=-HALF_L;
+  for(const [u,depth] of [[.46,2.25],[.74,3.7]]) {
+    const root=hullPoint(0,u,1),beam=root.z*.94,y=root.y;
+    const rear=stern-depth;
+    const perimeter=[[stern,-beam],[rear+1,-beam],[rear,-beam+1.1],
+      [rear,beam-1.1],[rear+1,beam],[stern,beam]];
+    profileSlab(g,mats.grey,perimeter,y,.47);
+    railing(g,mats,perimeter,y,2.5);
+    const roomHeight=3.3,roomWidth=beam*1.65;
+    box(g,mats.dark,stern-.13,y+roomHeight/2,0,.24,roomHeight,roomWidth);
+    for(let i=0;i<=6;i++) {
+      const z=roomWidth*(i/6-.5);
+      box(g,mats.grey,stern-.38,y+roomHeight/2,z,.6,roomHeight,.30);
+      strut(g,mats.grey,[stern,y-1.55,z],[rear+.32,y-.42,z],.12);
+    }
+  }
   for(const side of [-1,1])for(const x of [-148,-80,40,119]) {
     const z=side*(deckHalfWidth(x,side)-1.5);
     box(g,mats.grey,x,SHIP.deckY-2.2,z,7,0.5,4);

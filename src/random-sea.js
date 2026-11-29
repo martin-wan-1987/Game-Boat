@@ -10,7 +10,7 @@ export class RandomSea {
     let phaseChanged=false;
     while(time>=this.nextPhaseAt){this.nightTarget=1-this.nightTarget;this.nextPhaseAt+=rand(45,95);phaseChanged=true;}
     let event=null;
-    if(time>=this.nextEventAt&&tsunami.state==='idle'&&!meteors.active){
+    if(time>=this.nextEventAt&&!meteors.active){
       if(Math.random()<(this.nightTarget?.88:.12)){
         const height=rand(20,100);event={kind:'meteor',...meteors.launch(ship,height,time)};
       }else{

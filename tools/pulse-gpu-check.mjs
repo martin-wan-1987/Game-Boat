@@ -120,16 +120,20 @@ export async function verifyPulseGPU(page, output = DEFAULT_OUTPUT) {
         ship.reset(130, -74, .73);
         for (const tier of Object.keys(TSUNAMI_TIERS)) {
           field.time = 3.25;
-          try { Math.random = seeded; manager.trigger(tier, ship, field.time); }
+          try { Math.random = seeded; manager.reset();manager.triggerSpec(TSUNAMI_TIERS[tier],ship,field.time,{prelude:false}); }
           finally { Math.random = random; }
           for (const elapsed of [0, 13.5, 38.75]) run(id, tier, 3.25 + elapsed);
         }
       }
+      manager.reset();field.time=0;
+      const overlapShip=new ShipPhysics(createHullLoft(__game.vessel).buildPatches(),{vessel:__game.vessel});overlapShip.reset(0,0,0);
+      for(let i=0;i<5;i++)manager.triggerSpec(TSUNAMI_TIERS.rogue,overlapShip,0,{prelude:false});
+      for(const time of [0,4.25,31,110])run('overlap','additive',time);
       const spec=__game.vessel,ship=new ShipPhysics(createHullLoft(spec).buildPatches(),{vessel:spec});
       ship.reset(130,-74,.73);
       for(const height of [20,60,100]){
         field.time=3.25;
-        manager.triggerSpec(meteorWave(height),ship,field.time,{height,epicentre:new THREE.Vector3(-123,0,219)});
+        manager.reset();manager.triggerSpec(meteorWave(height),ship,field.time,{height,epicentre:new THREE.Vector3(-123,0,219)});
         const delay=field.packets[1].t0-field.packets[0].t0;
         for(const elapsed of [-.001,0,.001,1,2,delay-.001,delay,delay+1,38.75])run('meteor',String(height),3.25+elapsed);
       }
@@ -147,7 +151,7 @@ export async function verifyPulseGPU(page, output = DEFAULT_OUTPUT) {
     const name = `${row.vessel}/${row.tier}/t=${row.time}`;
     assert.ok(row.finite, `${name}: non-finite float target`);
     assert.equal(row.seaCount, report.maxSea, `${name}: full ambient spectrum missing`);
-    if (row.tier !== 'ambient'&&row.packetKind==='plane') assert.equal(row.packetDirections.length, 4, `${name}: incomplete directional coverage`);
+    if (row.tier !== 'ambient'&&row.tier!=='additive'&&row.packetKind==='plane') assert.equal(row.packetDirections.length, 4, `${name}: incomplete directional coverage`);
     if(row.packetKind==='radial')assert.equal(row.packetCount,3,`${name}: incomplete ring train`);
     for (const [metric, tolerance] of Object.entries(report.tolerances)) assert.ok(row[metric] < tolerance, `${name}: ${metric}=${row[metric]} >= ${tolerance}`);
   }

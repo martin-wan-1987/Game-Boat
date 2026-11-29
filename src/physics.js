@@ -54,12 +54,12 @@ export class ShipPhysics {
     );
 
     // added mass / inertia of the surrounding water
-    this.addedMassLin = 0.18;
-    this.addedMassAng = 0.22;
+    this.addedMassLin = 2.2;
+    this.addedMassAng = 1.15;
     // Radiation damping of the heave mode, expressed as a fraction of
     // critical damping. This dissipates rebound energy without changing
     // hydrostatic pressure, weight, propulsion or prescribing hull motion.
-    this.heaveDampingRatio = opts.heaveDampingRatio ?? dynamics.heaveDampingRatio ?? 1.2;
+    this.heaveDampingRatio = opts.heaveDampingRatio ?? dynamics.heaveDampingRatio ?? 1.8;
 
     this.position = new THREE.Vector3();
     this.quaternion = new THREE.Quaternion();
@@ -76,9 +76,10 @@ export class ShipPhysics {
     this.list = 0;              // permanent list bias from flooding
 
     // diagnostics
-    this.lastForces = { thrust: 0, drag: 0, buoy: 0, chain: 0 };
+    this.lastForces = { thrust: 0, drag: 0, buoy: 0, chain: 0, hullWetFraction:0 };
     this.slam = 0;              // impact intensity this frame
     this.emerged = 0;           // 0..1 how much of the hull is out of the water
+    this.waterEntries=[];       // integrated entry flux, consumed by water FX
 
     this._q = new THREE.Quaternion();
     this._v = new THREE.Vector3();
@@ -145,6 +146,8 @@ export class ShipPhysics {
     this.flood = 0;
     this.list = 0;
     this.slam = 0;
+    this.waterEntries.length=0;
+    this.lastForces.hullWetFraction=0;
     this.anchor.reset();
   }
 
@@ -183,10 +186,12 @@ export class ShipPhysics {
     outTorque.add(this._cross);
   }
   applyImpulseAtPoint(impulse,worldPoint){
-    this.velocity.addScaledVector(impulse,1/(this.mass*(1+this.addedMassLin)));
+    const wet=this.lastForces.hullWetFraction;
+    this.velocity.addScaledVector(impulse,1/(this.weightMass*(1+this.addedMassLin*wet)));
     this._r.copy(worldPoint).sub(this.position);this._cross.crossVectors(this._r,impulse).applyMatrix3(this.updateWorldInertia());
-    this.omega.addScaledVector(this._cross,1/(1+this.addedMassAng));
+    this.omega.addScaledVector(this._cross,1/(1+this.addedMassAng*wet));
   }
+  get weightMass(){return this.mass*(1+this.flood*.55+this.flood*this.flood*1.3);}
 
   /* ---------------- main step ---------------- */
 
@@ -199,6 +204,7 @@ export class ShipPhysics {
     const F = this._f.set(0, 0, 0);
     const T = this._t.set(0, 0, 0);
     const tmpF = this._tmpF;
+    const entryStart=this.waterEntries.length;
 
     const boost=this.vessel.waveBuoyancy;
     const encounter=boost?field.encounterAt(this.position.x,this.position.z,boost.height):0;
@@ -210,7 +216,7 @@ export class ShipPhysics {
     // of losing all buoyancy when every face saturates to equal pressure.
     // Open hull/deck quadratures retain their original pressure reference.
     const samples=this._surfaceSamples,surface=this._sample;
-    let minSealedDepth=Infinity;
+    let minSealedDepth=Infinity,wetHullArea=0,hullArea=0;
     for(let i=0;i<this.patches.length;i++){
       const patch=this.patches[i],wp=this.localToWorld(patch.pos,this._wp),k=i*10;
       field.sampleWorld(wp.x,wp.z,surface);
@@ -219,6 +225,7 @@ export class ShipPhysics {
       samples[k+4]=surface.vx;samples[k+5]=surface.vy;samples[k+6]=surface.vz;
       samples[k+7]=surface.nx;samples[k+8]=surface.ny;samples[k+9]=surface.nz;
       if(patch.kind==='sealed')minSealedDepth=Math.min(minSealedDepth,depth);
+      if(patch.kind!=='deck'){hullArea+=patch.area;if(depth>0)wetHullArea+=patch.area;}
     }
     const sealedGauge=Math.max(0,minSealedDepth);
 
@@ -228,8 +235,11 @@ export class ShipPhysics {
     // draft to ~19 m — the 20 m flight deck stays dry and she floats
     // half-full forever. Quadratic growth passes neutral buoyancy near
     // flood = 1, which is physically what "full of water" means.
-    const trueMass = this.mass * (1 + this.flood * 0.55 + this.flood * this.flood * 1.3);
-    const massEff = trueMass * (1 + this.addedMassLin);
+    const trueMass = this.weightMass;
+    const wetFraction=wetHullArea/hullArea;
+    // Only immersed hull accelerates surrounding water. A dry hull falls at
+    // g, while an immersed hull responds with its entrained fluid inertia.
+    const massEff = trueMass * (1 + this.addedMassLin*wetFraction);
 
     // ---- gravity -------------------------------------------------
     F.y -= trueMass * G;
@@ -326,6 +336,10 @@ export class ShipPhysics {
       const facing = -(n.x*samples[k+7] + n.y*samples[k+8] + n.z*samples[k+9]);
       if (entrySpeed > 5 && facing > .35 && depth*samples[k+8] <= entrySpeed*dt) {
         slamAcc += (entrySpeed - 5) * area * facing * 0.00016;
+        const volume=area*facing*entrySpeed*dt;
+        this.waterEntries.push({x:wp.x,y:wp.y,z:wp.z,nx:samples[k+7],ny:samples[k+8],nz:samples[k+9],
+          vx:THREE.MathUtils.clamp(samples[k+4],-12,12),vy:THREE.MathUtils.clamp(samples[k+5],-12,12),vz:THREE.MathUtils.clamp(samples[k+6],-12,12),
+          volume,speed:entrySpeed,energy:.5*RHO*volume*entrySpeed*entrySpeed});
       }
     }
 
@@ -460,6 +474,7 @@ export class ShipPhysics {
     this.lastForces.netY = F.y;
     this.lastForces.heaveDamping = heaveForce;
     this.lastForces.submerged = submerged;
+    this.lastForces.hullWetFraction=wetFraction;
     // Resolve point-quadrature entry impulses into a short impact response;
     // render/damage updates can then sample it without missing a substep.
     this.slam = Math.min(1, this.slam*Math.exp(-dt/.18) + slamAcc);
@@ -495,8 +510,21 @@ export class ShipPhysics {
     const tau = this._tau.copy(T).sub(gyro);
 
     const angAcc = tau.applyMatrix3(Iw);
-    const angScale = 1 / (1 + this.addedMassAng);
+    const angScale = 1 / (1 + this.addedMassAng*wetFraction);
     this.omega.addScaledVector(angAcc, dt * angScale);
+
+    // Inelastic momentum exchange with each entering volume of water.
+    // J=v/(1/Mpoint+1/Mwater) cannot reverse entry velocity, unlike an
+    // explicit force rho*A*v² which can launch a light hull in one step.
+    for(let i=entryStart;i<this.waterEntries.length;i++){
+      const e=this.waterEntries[i],n=this._n.set(e.nx,e.ny,e.nz),r=this._r.set(e.x,e.y,e.z).sub(this.position);
+      const pointVelocity=this._v.crossVectors(this.omega,r).add(this.velocity);
+      const closing=Math.max(0,-((pointVelocity.x-e.vx)*n.x+(pointVelocity.y-e.vy)*n.y+(pointVelocity.z-e.vz)*n.z));
+      const angular=this._cross.crossVectors(r,n).applyMatrix3(Iw).multiplyScalar(angScale);
+      const inverseMass=1/massEff+this._w.crossVectors(angular,r).dot(n);
+      const impulse=closing/(inverseMass+1/(RHO*e.volume));
+      this.velocity.addScaledVector(n,impulse/massEff);this.omega.addScaledVector(angular,impulse);
+    }
 
     // quaternion integration
     const half = this._q.set(

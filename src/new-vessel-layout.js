@@ -54,7 +54,7 @@ export const PILOT={
   bridgeEye:[2.4,3.45,0],deckEye:[3.45,3.12,-.65],walkStart:[4.5,0],
   superstructure:{x:-1,z:0,length:6,width:2.65,centreY:2.9,topY:6},downflood:{height:5,halfBeam:.9,sealed:true},lossPoint:[-1,3.75,0],
   structural:{rollElastic:60,rollFailure:120,pitchElastic:45},
-  dynamics:{heaveDampingRatio:.4,wettedArea:55,swayArea:14,friction:.0018,surgeRecovery:.23,rollLinear:40000,rollQuadratic:60000,pitchDamping:200000,yawDamping:90000,
+  dynamics:{heaveDampingRatio:1.1,wettedArea:55,swayArea:14,friction:.0018,surgeRecovery:.23,rollLinear:40000,rollQuadratic:60000,pitchDamping:200000,yawDamping:90000,
     thrust:52000,freeSpeed:21,rudderArea:1.6,rudderDepth:.9,clr:[-2,-.7,0]},
   propulsion:{shafts:[-.95,.95].map((z,i)=>({position:[-6.85,-.81,z],radius:.39,blades:5,hand:i?-1:1,rpm:700})),
     rudders:[-.95,.95].map(z=>({position:[-7.2,-.72,z],length:.65,height:.83}))},

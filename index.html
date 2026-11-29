@@ -581,28 +581,43 @@
   <div class="bg"></div><div class="vign"></div>
   <div class="wrap">
     <div class="eyebrow">Scenario / 模式</div>
-    <div class="title">选择游戏模式</div>
-    <div class="sub">启航即进入平均 5–6 米的多向涌浪，可手动召唤疯狗浪、大型海啸或 30 米大浪。</div>
-    <div class="cards">
+    <div class="title" id="modeTitle">选择游戏模式</div>
+    <div class="sub" id="modeSubtitle">选择开放海况出海，或查看新模式。</div>
+    <div class="cards" id="modeCategories">
+      <div class="card" id="openSeaMode">
+        <div class="tag">可 用</div><div class="ico">⚓</div>
+        <h3>开放海况模式</h3>
+        <p>自由航行与随机海况。驾驶舰船穿越风暴，迎击来自不同方位的重叠浪群。</p>
+        <div class="stat">两种海况 · 多向叠浪</div>
+      </div>
+      <div class="card" id="cityMode">
+        <div class="tag">筹 备 中</div><div class="ico">◈</div>
+        <h3>孤城御潮</h3>
+        <p>世界被海水淹没，守住唯一幸存的高地城市。建造堤坝，抵御超高海啸。</p>
+        <div class="stat">敬请期待</div>
+      </div>
+    </div>
+    <div id="comingSoon" hidden role="status"><p class="title">敬请期待</p></div>
+    <div id="openSeaOptions" hidden><div class="cards">
       <div class="card sel" data-mode="free">
         <div class="tag">推 荐</div>
         <div class="ico">⚓</div>
-        <h3>普通模式 · 自由航行</h3>
-        <p>前后左右交叉涌浪。大型浪群分批到来，两侧伴随较小的浪，练习操舰与观察舰体姿态。</p>
+        <h3>自由航行</h3>
+        <p>自主操舰，连续召唤不同方位的浪群。风暴先行，旧浪持续通过，新旧浪可同时交汇。</p>
         <div class="stat">海况 <b>5–6 m 恶劣海况</b><br>海啸 <b>手动触发</b></div>
       </div>
       <div class="card" data-mode="random">
         <div class="tag">可 用</div>
         <div class="ico">🌪</div>
-        <h3>随机海况模式</h3>
+        <h3>随机海况</h3>
         <p>随机昼夜交替。白天通常出现随机海啸，黑夜常有陨石入海，军舰长按近防炮拦截碎石。</p>
         <div class="stat">普通海图 · 陨石海啸 <b>20–100 m</b></div>
       </div>
-    </div>
+    </div></div>
     <div class="foot">
       <div class="btn ghost" id="backLobby">返回</div>
-      <button class="btn ghost" id="nightOption" type="button" aria-pressed="false">黑夜 · 关闭</button>
-      <div class="btn" id="startGame">启 航</div>
+      <button class="btn ghost" id="nightOption" type="button" aria-pressed="false" hidden>黑夜 · 关闭</button>
+      <div class="btn" id="startGame" hidden>启 航</div>
     </div>
   </div>
 </div>

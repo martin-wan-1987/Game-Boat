@@ -303,7 +303,7 @@ export class CameraRig {
         // Switching into this view mid-event could also spawn the camera
         // inside the wave group; the crest-distance clamp fixes that too.
         let dist = 480;
-        const dCrest = field.distanceToCrest(shipPos.x, shipPos.z);
+        const dCrest = view.waveDistance;
         if (isFinite(dCrest) && dCrest > 0 && dCrest < 640) {
           dist = Math.max(170, Math.min(480, dCrest - 150));
         }

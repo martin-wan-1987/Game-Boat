@@ -41,7 +41,7 @@ export class CloudLayer {
     }));
     this.mesh.renderOrder=-1;this.mesh.frustumCulled=false;
   }
-  update(time,storm){this.uniforms.uAirTime.value=time;this.uniforms.uCloudCover.value=CLOUD.coverage-storm*.12;}
+  update(time,storm){this.uniforms.uAirTime.value=time;this.uniforms.uCloudCover.value=CLOUD.coverage-storm*.24;}
 }
 
 /** Single scattering integrated against the current scene depth. Beer–Lambert

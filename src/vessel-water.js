@@ -136,7 +136,8 @@ export class VesselWaterFX {
 
   reset() {
     this.history.length = 0; this.sampleClock = 0; this.propLevel = 0;
-    this.cursor = 0; this.emission = 0;this.emitCarry.fill(0);
+    this.emission = 0;this.emitCarry.fill(0);
+    this.lastEntry=null;
     this.sprayLife.fill(0); this.sprayAlpha.fill(0);
     this.geometry.attributes.aStrength.array.fill(0);
     this.geometry.attributes.aStrength.needsUpdate = true;
@@ -169,6 +170,36 @@ export class VesselWaterFX {
     });
     attribute.needsUpdate = true;
     this.geometry.setDrawRange(0, cursor);
+  }
+
+  /** Re-entry is measured at hull faces by the 120 Hz solver, including the
+   * keel before a waterline emitter exists. Spend the finite sprite budget
+   * in proportion to displaced-water energy, rather than frame count. */
+  entrySplash(entries,field,contacts,available){
+    const volume=entries.reduce((sum,e)=>sum+e.volume,0),energy=entries.reduce((sum,e)=>sum+e.energy,0);
+    if(energy===0||contacts.length===0)return;
+    const speed=Math.sqrt(2*energy/(1025*volume));
+    const budget=Math.min(available.length,this.capacity*.8,Math.sqrt(volume)*speed*6);
+    let carry=0;
+    for(const e of entries){
+      const at=contacts.reduce((best,c)=>{
+        const distance=(c.x-e.x)**2+(c.y-e.y)**2+(c.z-e.z)**2;
+        return distance<best.distance?{...c,distance}:best;
+      },{distance:Infinity});
+      carry+=budget*e.energy/energy;
+      const count=Math.floor(carry);carry-=count;
+      for(let n=0;n<count;n++){
+        const angle=Math.atan2(at.nz,at.nx)+(Math.random()-.5)*1.2;
+        const dx=Math.cos(angle),dz=Math.sin(angle),out=e.speed*(.65+Math.random()*.65),up=4+e.speed*(.6+Math.random()*.85);
+        const i=available.pop(),j=i*3;
+        this.sprayPosition[j]=at.x+dx*(2+Math.random()*3);this.sprayPosition[j+2]=at.z+dz*(2+Math.random()*3);
+        this.sprayPosition[j+1]=field.heightAt(this.sprayPosition[j],this.sprayPosition[j+2])+.25;
+        this.sprayVelocity[j]=dx*out;this.sprayVelocity[j+1]=up;this.sprayVelocity[j+2]=dz*out;
+        this.sprayLife[i]=this.sprayDuration[i]=2*up/9.81+1.2;
+        this.spraySize[i]=1+Math.random()**2*4.5;
+      }
+    }
+    this.lastEntry={volume,energy,speed,count:Math.floor(budget)};
   }
 
   update(time, dt, field, ship, physics) {
@@ -224,6 +255,11 @@ export class VesselWaterFX {
 
     // Intersect the actual tilted hull loft with the shared sea. No spray
     // emitter exists where the whole section is dry or completely submerged.
+    // Life is the allocation authority. Derive the current free slots once;
+    // an airborne drop keeps its slot until expiry or contact with the sea.
+    const available=[];
+    for(let i=0;i<this.capacity;i++)if(this.sprayLife[i]===0)available.push(i);
+    const contacts=[];
     this.spraySources.forEach((p,sourceIndex)=>{
       const contact=u=>p.point(p.t,u,p.side,this.contact).applyQuaternion(ship.quaternion).add(ship.position);
       let low=0,high=1;
@@ -240,24 +276,31 @@ export class VesselWaterFX {
       this.relative.copy(this.pointVelocity).sub(_world.set(this.waterSample.vx,this.waterSample.vy,this.waterSample.vz));
       const closing=Math.max(0,this.relative.dot(_normal));
       const impact=Math.max(0,this.waterSample.vy-this.pointVelocity.y);
+      contacts.push({x:this.contact.x,y:this.contact.y,z:this.contact.z,nx:_normal.x,nz:_normal.z,
+        vx:this.pointVelocity.x,vz:this.pointVelocity.z,sourceIndex,closing,impact});
+    });
+    this.entrySplash(physics.waterEntries,field,contacts,available);physics.waterEntries.length=0;
+    for(const c of contacts){
+      const {sourceIndex,closing,impact}=c;
       const energy=closing*closing*.9+impact*impact*1.5;
       this.emitCarry[sourceIndex]+=(energy*1.3+slam*18)*dt;
-      const count=Math.floor(this.emitCarry[sourceIndex]);this.emitCarry[sourceIndex]-=count;
+      const requested=Math.floor(this.emitCarry[sourceIndex]);this.emitCarry[sourceIndex]-=requested;
+      const count=Math.min(requested,available.length);
       for(let n=0;n<count;n++){
         const outward=1.6+closing*(.28+Math.random()*.28)+impact*.32;
         const up=1.4+closing*(.13+Math.random()*.34)+impact*(.25+Math.random()*.5);
-        const i=this.cursor;this.cursor=(i+1)%this.capacity;
+        const i=available.pop();
         const j=i*3;
-        this.sprayPosition[j]=this.contact.x+_normal.x*(.6+Math.random());
-        this.sprayPosition[j+2]=this.contact.z+_normal.z*(.6+Math.random());
+        this.sprayPosition[j]=c.x+c.nx*(.6+Math.random());
+        this.sprayPosition[j+2]=c.z+c.nz*(.6+Math.random());
         this.sprayPosition[j+1]=field.heightAt(this.sprayPosition[j],this.sprayPosition[j+2])+.16;
-        this.sprayVelocity[j]=this.pointVelocity.x*.45+_normal.x*outward;
+        this.sprayVelocity[j]=c.vx*.45+c.nx*outward;
         this.sprayVelocity[j+1]=up;
-        this.sprayVelocity[j+2]=this.pointVelocity.z*.45+_normal.z*outward;
+        this.sprayVelocity[j+2]=c.vz*.45+c.nz*outward;
         this.sprayLife[i]=this.sprayDuration[i]=2*up/9.81+1.2;
         this.spraySize[i]=.23+Math.random()**2*1.0+Math.min(1,impact/12)*.45;
       }
-    });
+    }
     let alive = 0;
     for (let i = 0; i < this.capacity; i++) {
       this.sprayLife[i] = Math.max(0, this.sprayLife[i] - dt);

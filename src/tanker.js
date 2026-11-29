@@ -52,24 +52,64 @@ function deckTexture(){return texture(4096,1024,(g,w,h)=>{
   g.strokeStyle='#c9bca2';g.lineWidth=5;g.beginPath();g.arc(px(111),pz(-21),h*8/S.beamWater,0,Math.PI*2);g.stroke();
   g.fillStyle='#d3c7ac';g.font='bold 42px Arial';g.textAlign='center';g.fillText('H',px(111),pz(-21)+13);
 });}
-function fittings(g,m){
+function stowedAnchor(g,m,loft,side){
+  const station=.962, height=.94;
+  const seat=loft.point(station,height,side),forward=loft.point(station+.001,height,side).sub(seat);
+  const anchor=new THREE.Group();
+  anchor.position.copy(seat);
+  anchor.rotation.y=-Math.atan2(forward.z,forward.x);
+  g.add(anchor);
+  const rim=mesh(anchor,new THREE.TorusGeometry(1.22,.26,8,18),m.deck,0,0,side*.2);
+  rim.scale.y=.78;
+  const recess=mesh(anchor,new THREE.CircleGeometry(1.24,18),m.black,0,0,side*.24);
+  recess.scale.y=.78;
+  if(side<0)recess.rotation.y=Math.PI;
+  tube(anchor,m.dark,[0,.15,side*.47],[-.3,-3.5,side*.85],.32);
+  for(const end of [-1,1]){
+    const profile=new THREE.Shape();
+    profile.moveTo(-.3,-3);profile.lineTo(end*1.8,-3.45);
+    profile.lineTo(end*2.05,-1.8);profile.lineTo(end*1.26,-2.62);profile.lineTo(-.3,-3);
+    mesh(anchor,new THREE.ExtrudeGeometry(profile,{depth:.44,bevelEnabled:false}),m.dark,0,0,side*.85-.22);
+  }
+}
+function mooringWinch(g,m,x,y,z){
+  box(g,m.deck,x,y+.22,z,5,.44,5.8);
+  for(const side of [-1,1]){
+    box(g,m.dark,x,y+.92,z+side*2.15,2.7,1.48,.32);
+    tube(g,m.deck,[x,y+1.5,z+side*1.85],[x,y+1.5,z+side*1.6],1.36);
+  }
+  tube(g,m.dark,[x,y+1.5,z-2.68],[x,y+1.5,z+2.68],.42);
+  tube(g,m.rail,[x,y+1.5,z-1.6],[x,y+1.5,z+1.6],.92);
+}
+function fittings(g,m,loft){
   const y=S.deckY;
   // Continuous raised cargo lines, actual manifolds, valves and expansion bends.
   for(const pipe of PIPE_BANK){
-    tube(g,m.pipe,[-145,y+1.35,pipe.z],[178,y+1.35,pipe.z],pipe.radius);
-    for(let x=-137;x<176;x+=13.8)box(g,m.dark,x,y+.55,pipe.z,1,.7,pipe.radius*2.8);
-    for(const x of [-142,-42,45,164]){
-      tube(g,m.pipe,[x,y+1.35,pipe.z],[x,y+3,pipe.z],pipe.radius);
-      tube(g,m.pipe,[x,y+3,pipe.z],[x+3,y+3,pipe.z],pipe.radius);
-      tube(g,m.pipe,[x+3,y+3,pipe.z],[x+3,y+1.35,pipe.z],pipe.radius);
-    }
+    const run=[[-145,y+1.35],...[-142,-42,45,164].flatMap(x=>[
+      [x,y+1.35],[x+1.3,y+3],[x+4.3,y+3],[x+5.6,y+1.35]
+    ]),[178,y+1.35]];
+    const coating=pipe.z<0?m.pipe:m.rail;
+    for(let j=1;j<run.length;j++)tube(g,coating,[...run[j-1],pipe.z],[...run[j],pipe.z],pipe.radius);
   }
+  const rackHalfWidth=Math.max(...PIPE_BANK.map(p=>Math.abs(p.z)+p.radius))+.35;
+  for(let x=-137;x<176;x+=13.8){
+    box(g,m.dark,x,y+.63,0,.9,.34,rackHalfWidth*2);
+    for(const side of [-1,1])box(g,m.deck,x,y+.25,side*(rackHalfWidth-.4),1,.5,.85);
+  }
+  const bayExtents=new Map();
   for(const {x,z} of CARGO_TANKS){
-    box(g,m.deck,x,y+.2,z,18,.4,8.7);rail(g,m.rail,[[x-9,z-4.4],[x+9,z-4.4]],y+.4);
+    const [port,starboard]=bayExtents.get(x)??[z,z];
+    bayExtents.set(x,[Math.min(port,z),Math.max(starboard,z)]);
+    box(g,m.deck,x+3,y+.14,z,4.6,.28,3.55);
     mesh(g,new THREE.CylinderGeometry(1.15,1.3,.65,18),m.pipe,x+3,y+.72,z);
     const hatch=mesh(g,new THREE.CylinderGeometry(1.18,1.18,.09,20),m.dark,x+3,y+1.09,z);
     for(let i=0;i<10;i++){const a=i*Math.PI/5;box(g,m.rail,x+3+Math.cos(a)*1.06,y+1.17,z+Math.sin(a)*1.06,.09,.09,.09);}
     tube(g,m.pipe,[x-4,y+.8,z],[x-4,y+3.4,z],.18);mesh(g,new THREE.SphereGeometry(.32,10,8),m.pipe,x-4,y+3.4,z);
+  }
+  // Tank vents in the same bay share a transverse header. The central
+  // cargo lines pass over the header on the elevated pipe rack.
+  for(const [x,[port,starboard]] of bayExtents){
+    tube(g,m.pipe,[x-4,y+.66,port],[x-4,y+.66,starboard],.23);
   }
   for(const side of [-1,1]){
     for(const x of [-32,0,32]){
@@ -86,15 +126,22 @@ function fittings(g,m){
   for(const x of [-202,-130,-47,45,154,205]){
     for(const side of [-1,1]){const z=side*(S.deckHalfWidthAt(x,side)-2);for(const dx of [-.65,.65])mesh(g,new THREE.CylinderGeometry(.35,.47,1.1,10),m.dark,x+dx,y+.7,z);}
   }
+  for(const side of [-1,1]){
+    mooringWinch(g,m,-216,y,side*13);
+    const edge=S.deckHalfWidthAt(-222,side);
+    for(const z of [8,edge-3])for(const dx of [-.8,.8]){
+      mesh(g,new THREE.CylinderGeometry(.48,.57,1.38,12),m.dark,-222+dx,y+.69,side*z);
+    }
+  }
   // Raised forecastle and chain/windlass deck, matched to bow photographs.
   const fore=new THREE.Shape();const pts=[[177,25],[203,19],[220,10],[229,1.3],[229,-1.3],[220,-10],[203,-19],[177,-25]];
   pts.forEach(([x,z],i)=>i?fore.lineTo(x,-z):fore.moveTo(x,-z));fore.closePath();
   const fg=new THREE.ExtrudeGeometry(fore,{depth:3,bevelEnabled:false});fg.rotateX(-Math.PI/2);mesh(g,fg,m.deck,0,y,0);
-  rail(g,m.rail,pts,y+3);
+  rail(g,m.rail,[...pts,pts[0]],y+3);
   for(const side of [-1,1]){
     box(g,m.dark,192,y+3.4,side*11,5,.8,3);tube(g,m.steel,[184,y+4.2,side*11],[199,y+4.2,side*11],.6);
     for(let j=0;j<15;j++){const ring=mesh(g,new THREE.TorusGeometry(.32,.095,5,10),m.dark,199+j*1.3,y+3.25,side*11);ring.rotation.x=Math.PI/2+(j%2)*Math.PI/2;}
-    const anchor=new THREE.Group();anchor.position.set(214,y+1.3,side*13);tube(anchor,m.dark,[0,-2,0],[0,1.5,0],.21);tube(anchor,m.dark,[-1.5,-1.5,0],[1.5,-1.5,0],.23);g.add(anchor);
+    stowedAnchor(g,m,loft,side);
   }
   for(const x of [-94,71,186]){
     tube(g,m.cream,[x,y,0],[x,y+25,0],.28);tube(g,m.cream,[x,y+19,-9],[x,y+19,9],.16);
@@ -119,6 +166,9 @@ function accommodation(g,m){
       for(let x=-205+level*1.5;x<-162-level*1.5;x+=3.6)box(g,m.glass,x,y+.5,side*(width/2+.025),1.65,1.55,.09);
       const z=side*(width/2+1.2);box(g,m.cream,-183,y-1.75,z,length+1,.32,2.6);rail(g,m.rail,[[-183-length/2,z+side*1.2],[-183+length/2,z+side*1.2]],y-1.5);
     }
+    for(const end of [-1,1])for(let z=-width/2+3.5;z<width/2-2;z+=4.4){
+      box(g,m.glass,-183+end*(length/2+.07),y+.45,z,.14,1.35,1.9);
+    }
   }
   // Open forward bridge band; the bridge camera sits just behind its glass.
   box(g,m.cream,-174,26.8,0,35,.7,43);
@@ -127,14 +177,51 @@ function accommodation(g,m){
   for(const side of [-1,1])box(g,m.cream,-174,28.7,side*21.7,35,3.4,.4);
   for(let z=-20;z<=20;z+=3.5){box(g,m.glass,-156.3,28.8,z,.07,2.7,3.1);box(g,m.cream,-156.2,28.8,z+1.55,.38,3.4,.18);}
   for(const side of [-1,1]){
-    box(g,m.cream,-172,27.4,side*29.5,13,.65,16);rail(g,m.rail,[[-178.5,side*37.5],[-165.5,side*37.5],[-165.5,side*22]],27.75);
-    for(const x of [-177,-167])tube(g,m.cream,[x,base+16,side*23],[x,27.4,side*34],.25);
+    const wingEdge=side*37.5;
+    box(g,m.cream,-172,27.4,side*29.5,13,.65,16);
+    rail(g,m.rail,[[-178.5,side*22],[-178.5,wingEdge],[-165.5,wingEdge],[-165.5,side*22]],27.75);
+    box(g,m.cream,-166,28.25,side*33, .42,1.05,9);
+    for(const x of [-177,-167]){
+      tube(g,m.cream,[x,base+9,side*24.1],[x,27.08,side*35.8],.56);
+      tube(g,m.cream,[x,base+14,side*25.5],[x,24,side*32.6],.32);
+    }
     // Lifeboats under davits, without crew.
-    const boat=mesh(g,new THREE.CapsuleGeometry(1.45,6,4,12),m.orange,-200,base+8,side*29);boat.rotation.z=Math.PI/2;
-    for(const x of [-204,-196])tube(g,m.cream,[x,base+6,side*26],[x,base+12,side*31],.19);
+    const boat=new THREE.Group();boat.position.set(-200,base+8,side*29);g.add(boat);
+    const hull=mesh(boat,new THREE.SphereGeometry(1,18,8,0,Math.PI*2,Math.PI/2,Math.PI/2),m.orange);
+    hull.scale.set(4.8,1.22,1.52);
+    const strake=mesh(boat,new THREE.CylinderGeometry(1,1,.15,18),m.dark);strake.scale.set(4.8,1,1.52);
+    const canopy=mesh(boat,new THREE.SphereGeometry(1,18,8,0,Math.PI*2,0,Math.PI/2),m.orange,0,.06,0);
+    canopy.scale.set(4.6,1.04,1.48);
+    for(const x of [-203,-197]){
+      tube(g,m.cream,[x,base+6,side*26],[x,base+12,side*29],.24);
+      tube(g,m.steel,[x,base+12,side*29],[x,base+8.6,side*29],.065);
+    }
   }
-  box(g,m.dark,-193,37.8,1,12,12,10);box(g,m.red,-193,37.8,1,12.2,3.2,10.2);
-  for(const z of [-2.2,1,4.2])mesh(g,new THREE.CylinderGeometry(1.12,1.12,.3,12),m.black,-193,44,z);
+  // The funnel casing is oval in plan. Its successive sides share each
+  // section, so the stripe and canted cap follow one continuous casing.
+  const sections=[
+    {y:base+17.5, x:-197.2, rx:7.6, rz:5.5},
+    {y:35.3, x:-197.6, rx:6.1, rz:4.7},
+    {y:38.5, x:-198, rx:5.9, rz:4.55},
+    {y:43.3, x:-198.6, rx:5.4, rz:4.2},
+  ];
+  const paint=[m.dark,m.red,m.dark];
+  for(let band=0;band<paint.length;band++){
+    const geo=new THREE.CylinderGeometry(1,1,1,24,1,true);
+    const p=geo.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const section=sections[band+Math.round(p.getY(i)+.5)];
+      p.setXYZ(i,section.x+p.getX(i)*section.rx,section.y,1+p.getZ(i)*section.rz);
+    }
+    geo.computeVertexNormals();
+    mesh(g,geo,paint[band]);
+  }
+  const top=sections.at(-1);
+  const cap=mesh(g,new THREE.CylinderGeometry(1,1,.18,24),m.black,top.x,top.y,1);
+  cap.scale.set(top.rx,1,top.rz);
+  for(const [dx,dz,r] of [[-1.55,-1.85,1.22],[-1.55,1.85,1.22],[1.65,0,1.6]]){
+    mesh(g,new THREE.CylinderGeometry(r,r,1.55,14,true),m.dark,top.x+dx,top.y+.8,1+dz);
+  }
   const mast=new THREE.Group();mast.position.set(-171,31.2,0);
   tube(mast,m.cream,[0,0,0],[0,20,0],.22);for(const y of [5,12,18])tube(mast,m.cream,[0,y,-7],[0,y,7],.1);
   for(const z of [-6,-2,2,6])tube(mast,m.steel,[0,15,z],[0,20,z],.035);
@@ -159,7 +246,7 @@ export function createTanker({quality='high'}={}){
   const pos=deckGeo.attributes.position,uv=deckGeo.attributes.uv;
   for(let i=0;i<pos.count;i++)uv.setXY(i,(pos.getX(i)+S.length/2)/S.length,.5-pos.getZ(i)/S.beamWater);
   mesh(group,deckGeo,deckMat,0,S.deckY,0);
-  fittings(group,m);const spin=accommodation(group,m),propulsion=buildPropulsion(S);group.add(propulsion.group);bakeStatic(group);
+  fittings(group,m,loft);const spin=accommodation(group,m),propulsion=buildPropulsion(S);group.add(propulsion.group);bakeStatic(group);
   const weapons=new WeaponBattery(S.weapons);group.add(weapons.group);
   group.userData={vessel:S,loft,patches:loft.buildPatches(quality==='low'?20:30,quality==='low'?12:16),mats:m,spin,propulsion,weapons};return group;
 }

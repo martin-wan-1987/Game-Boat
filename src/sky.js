@@ -160,10 +160,8 @@ export class SkySystem {
    * Storm state, 0 (calm) .. 1 (full squall). Called every frame from the main
    * loop, so it is cheap by design: it only nudges uniform/intensity values.
    *
-   * A squall is DARKNESS and RAIN, not fog: the sun collapses, the sky
-   * greys over and the palette goes cold slate — but the horizon stays
-   * visible (fog rises only ~40%, not the old ×8.6 that read as pea soup
-   * the instant a tsunami was fired).
+   * Clouds, rain and maritime fog consume the same gradual storm strength.
+   * The event scheduler builds it before releasing a new wave train.
    */
   get night(){return this.nightUniform.value;}
   setStorm(t,night=this.night) {
@@ -180,7 +178,7 @@ export class SkySystem {
     this.sky.material.uniforms.mieCoefficient.value = 0.005 + k * 0.020;
     this.sky.material.uniforms.mieDirectionalG.value = 0.82 + k * 0.10;
 
-    const dens = 0.000145 + k * 0.00006;          // barely hazier, no fog wall
+    const dens = 0.000145 + k*k*k * 0.00060;
     this.scene.fog.density = dens;
     this.fogDensity = dens;
     if (this.fogColor) {

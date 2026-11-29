@@ -157,8 +157,7 @@ export class Hud {
       for(const button of this.el.cams.querySelectorAll('[data-cam]'))button.hidden=!cameraModes(ship.vessel).includes(button.dataset.cam);
       const random=s.mode==='random';
       $('nightBtn').hidden=random;$('nightBtn').textContent=s.night?'黑夜 · 已开启':'黑夜 · 关闭';$('nightBtn').setAttribute('aria-pressed',String(s.night));
-      $('waveKeys').textContent=random?'海况自动生成 · 昼夜随机交替':'快捷键 '+Object.values(TSUNAMI_TIERS).map(t=>t.key).join(' / ');
-      for(const button of document.querySelectorAll('[data-tier]')){button.disabled=random;button.classList.toggle('dis',random);}
+      $('waveKeys').textContent=(random?'自动海况 · 可追加浪群 · ':'快捷键 ')+Object.values(TSUNAMI_TIERS).map(t=>t.key).join(' / ');
       this.el.speed.textContent = (ship.vessel.speedUnit==='km/h'?Math.hypot(ship.velocity.x,ship.velocity.z)*3.6:ship.speedKnots).toFixed(1);
       for(const [id,side] of [['portGunsBtn',-1],['starboardGunsBtn',1]]){
         $(id).setAttribute('aria-pressed',String(s.weapons.selectedSide===side));
@@ -201,12 +200,18 @@ export class Hud {
     this.drawAdi(att, ship);
 
     // Incoming fragments and the wave share the existing, safe alert area.
-    if(s.meteors?.active){
+    if(damage.grounding){
+      this.setAlert(damage.state==='lost'?'触礁沉没':'触礁 · 船体破损',damage.state==='lost'?'舰体已沉没':`持续进水 ｜ ${Math.ceil(damage.groundingRemaining(time))} 秒后沉没`,3);
+      this.el.tsuBear.style.display='none';
+    } else if(s.meteors?.active){
       const fragments=s.meteors.fragments.length,canIntercept=s.weapons.hasCIWS;
       this.setAlert('陨石来袭',fragments&&canIntercept?`${fragments} 块碎石 ｜ 长按近防炮 V 自动拦截`:'主陨石正在坠落 ｜ 入海后形成 20–100 米海啸',2);
       this.el.tsuBear.style.display='none';
+    } else if(tsunami.state==='building'){
+      this.setAlert('风暴将至',`云层聚拢 · 海雾加重 ｜ ${Math.ceil(tsunami.countdown)} 秒后起浪 ｜ ${tsunami.pending.length} 组待生成`,1);
+      this.el.tsuBear.style.display='none';
     } else if (tsunami.active) {
-      const d = tsunami.distanceToCrest(ship.position);
+      const d = tsunami.distanceToFront(ship);
       const tier = tsunami.tier;
       const bearing = tsunami.bearingFromBow(ship);
       const ab = Math.abs(bearing);
@@ -215,9 +220,9 @@ export class Hud {
       const lvl = ab > 55 ? 3 : ab > 28 ? 2 : tier.danger >= 0.7 ? 2
         : tier.danger >= 0.3 ? 1 : 0;
       this.setAlert(
-        `${tier.label} · ${tsunami.height.toFixed(1)} m`,
-        d > 0
-          ? `来袭方位 ${where} ${ab.toFixed(0)}° ｜ 距离 ${Math.round(d)} m ｜ ${Math.max(0, d / tier.speed).toFixed(0)} 秒后抵达`
+        `${tier.label} · ${tsunami.height.toFixed(1)} m · ${tsunami.events.length} 组`,
+        Number.isFinite(d)&&d > 0
+          ? `方位 ${where} ${ab.toFixed(0)}° ｜ 浪前缘距舰体 ${Math.round(d)} m ｜ ${Math.max(0, d / tier.speed).toFixed(0)} 秒后抵达`
           : `正在通过 ｜ 最大横摇 ${(tsunami.peakRoll * 57.2958).toFixed(1)}°`,
         lvl,
       );

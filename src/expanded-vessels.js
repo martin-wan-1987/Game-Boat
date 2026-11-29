@@ -3,11 +3,11 @@ import {HOUBEI,LIAONING,SPIRIT,YAMATO,IOWA,TYPHOON} from './expanded-vessel-layo
 import {createNavalVessel,mesh,box,tube,rail,battleshipDetails} from './naval-vessels.js';
 import {ringSolid,chamferPlan} from './solid.js';
 import {bakeStatic} from './mesh-bake.js';
-import {deckHeightAt,deckSlopeAt} from './deck-surface.js';
+import {liaoningIsland,liaoningGalleries,liaoningDeck} from './liaoning.js';
 import {Periscope} from './submarine.js';
 const TAU=2*Math.PI;
-function label(g,text,x,y,z,w,h,rotation=0){
-  const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.fillStyle='#d8dedb';ctx.font='bold 165px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,512,135);
+function label(g,text,x,y,z,w,h,rotation=0,ink='#d8dedb'){
+  const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.fillStyle=ink;ctx.font='bold 165px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,512,135,1000);
   const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
   const m=mesh(g,new THREE.PlaneGeometry(w,h),new THREE.MeshStandardMaterial({map:texture,transparent:true,roughness:.7,depthWrite:false}),x,y,z);m.rotation.y=rotation;
 }
@@ -18,91 +18,162 @@ function mast(g,M,x,y,z,height,width){
   const spin=new THREE.Group();spin.userData.dynamic=true;spin.position.set(x,y+height,z);
   box(spin,M.dark,0,0,0,.5,1.1,width*.85);bakeStatic(spin);g.add(spin);return spin;
 }
+// Rounded fairings share one cross-section convention along the ship's X axis.
+// Each station supplies X, centre height, vertical radius and transverse radius.
+function fairing(g,material,z,stations,segments=24){
+  const rings=stations.map(([x,height,ry,rz])=>({
+    y:x,points:Array.from({length:segments},(_,i)=>{
+      const angle=TAU*i/segments;
+      return [-height-ry*Math.cos(angle),z+rz*Math.sin(angle)];
+    }),
+  }));
+  return mesh(g,ringSolid(rings).geometry.rotateZ(-Math.PI/2),material);
+}
 function houbeiDetails(g,M,S){
-  // Twin hulls leave an open tunnel under the continuous cross deck.
-  for(const side of [-1,1])for(let i=0;i<4;i++){
-    const unit=box(g,M.grey,-10,4.15,side*(2.0+i*.75),8.8,1.1,.68);unit.rotation.z=.13;
-    box(g,M.dark,-5.6,4.7,side*(2.0+i*.75),.07,.8,.54);
+  // Static batching places the hulls, cross-deck and houses in a common local frame.
+  // Sample one continuous paint field across the seams and preserve the waterline.
+  for(const material of [M.hull,M.port,M.grey,M.deck]){
+    material.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec3 vBoatPaint;\n'+shader.vertexShader.replace(
+        '#include <begin_vertex>','#include <begin_vertex>\n vBoatPaint=position;');
+      shader.fragmentShader='varying vec3 vBoatPaint;\n'+shader.fragmentShader.replace(
+        '#include <color_fragment>',`#include <color_fragment>
+        vec3 p=vBoatPaint*vec3(.49,.8,.55);
+        float blotch=sin(p.x+.9*sin(p.z))+1.1*cos(p.y+.63*p.x)+.55*sin(p.z+1.8*p.x-p.y);
+        vec3 paint=mix(vec3(.50,.56,.57),vec3(.12,.29,.49),smoothstep(-.45,-.40,blotch));
+        paint=mix(paint,vec3(.037,.105,.24),smoothstep(1.07,1.12,blotch));
+        float hullLettering=smoothstep(.52,.72,diffuseColor.r);
+        diffuseColor.rgb=mix(diffuseColor.rgb,paint,.88*(1.-hullLettering)*smoothstep(-.12,.16,vBoatPaint.y));`);
+    };
   }
-  const blue=new THREE.MeshStandardMaterial({color:0x607e8f,roughness:.74});
-  for(const side of [-1,1])for(const [x,y,l,h] of [[-2,3.5,6,1.6],[8,3.1,5,.9],[-12,2.9,4,1.0]])box(g,blue,x,y,side*(S.beamWater/2-.08),l,h,.04);
-  const spin=mast(g,M,-2,8.1,0,8.2,4.5);
-  label(g,S.number,12,2.5,5.5,5,1.5);label(g,S.number,12,2.5,-5.5,5,1.5,Math.PI);
+  for(const side of [-1,1]){
+    const z=side*3.75;
+    mesh(g,ringSolid([
+      {y:S.deckY,points:chamferPlan(-12,z,13,4.25,.6)},
+      {y:6.15,points:chamferPlan(-13,z,8.6,3.35,.4)},
+    ]).geometry,M.grey);
+    for(const x of [-15.4,-14.1])box(g,M.dark,x,4.65,side*5.66,.84,.84,.06).rotation.x=-side*.1;
+    tube(g,M.steel,[-4.1,8.15,side*2.45],[-2.2,11.05,side*1.03],.12);
+  }
+  const roof=S.bridgeRoof;
+  mesh(g,ringSolid([
+    {y:roof.y,points:chamferPlan(-1.1,0,3.45,2.8,.44)},
+    {y:12.8,points:chamferPlan(-2.4,0,1.65,1.45,.24)},
+  ]).geometry,M.grey);
+  const spin=mast(g,M,-2.4,12.8,0,3.1,3.65);
+  for(const side of [-1,1]){
+    const dome=mesh(g,new THREE.SphereGeometry(.42,12,8),M.white,4.3,roof.y+.32,side*1.85);
+    dome.scale.y=.84;
+  }
   return {spin};
 }
-function liaoningDetails(g,M,S){
-  const segments=48,positions=[],indices=[];
-  for(let i=0;i<=segments;i++){
-    const x=S.ramp.start+(S.length/2-S.ramp.start)*i/segments,y=deckHeightAt(S,x);
-    positions.push(x,y,-S.deckHalfWidthAt(x,-1),x,y,S.deckHalfWidthAt(x,1));
-    if(i<segments){const a=2*i;indices.push(a,a+1,a+2,a+1,a+3,a+2);}
-  }
-  const uvFor=vertices=>vertices.flatMap((_,i)=>i%3===0?[.5+vertices[i]/S.length,.5+vertices[i+2]/(S.deckHalfWidth*2)]:[]);
-  const ramp=new THREE.BufferGeometry();ramp.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));ramp.setAttribute('uv',new THREE.Float32BufferAttribute(uvFor(positions),2));ramp.setIndex(indices);ramp.computeVertexNormals();
-  mesh(g,ramp,M.deck);for(const side of [-1,1]){
-    const wall=[];for(let i=0;i<=segments;i++){const k=i*6+(side>0?3:0);wall.push(positions[k],positions[k+1],positions[k+2],positions[k],S.deckY,positions[k+2]);}
-    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(wall,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uvFor(wall),2));geo.setIndex(side>0?indices:indices.map((v,i)=>indices[i-i%3+2-i%3]));geo.computeVertexNormals();mesh(g,geo,M.grey);
-  }
-  const k=positions.length-6,front=[positions[k],S.deckY,positions[k+2],positions[k],positions[k+1],positions[k+2],positions[k+3],S.deckY,positions[k+5],positions[k+3],positions[k+4],positions[k+5]],cap=new THREE.BufferGeometry();
-  cap.setAttribute('position',new THREE.Float32BufferAttribute(front,3));cap.setAttribute('uv',new THREE.Float32BufferAttribute(uvFor(front),2));cap.setIndex([0,1,2,1,3,2]);cap.computeVertexNormals();mesh(g,cap,M.grey);
-  const paint=new THREE.MeshStandardMaterial({color:0xddd7b3,roughness:.86});
-  for(const z of [-14,10])for(let i=0;i<16;i++){const x=S.ramp.start+4+i*4.3,y=deckHeightAt(S,x)+.04;box(g,paint,x,y,z,3.0,.04,.23).rotation.z=Math.atan(deckSlopeAt(S,x));}
-  for(const side of [-1,1])tube(g,paint,[-139,S.deckY+.05,side>0?11:-11],[53,S.deckY+.05,side>0?-23:-31],.09);
-  for(const x of [-105,-96,-87,-78])tube(g,M.steel,[x,S.deckY+.13,-28],[x+4,S.deckY+.13,4],.065);
-  for(const h of [31,39])box(g,M.dark,-53,h,20,14,2.5,7);
-  for(const side of [-1,1])label(g,'16',-34,29.5,20+side*8,10,5,side<0?Math.PI:0);
-  for(const x of [-77,34])box(g,M.grey,x,S.deckY+.05,27,20,.25,13);
-  for(const x of [-34,-59])mesh(g,new THREE.SphereGeometry(1.5,16,12),M.white,x,44.3,24);
-  const spin=mast(g,M,-45,43,20,20,12);return {spin};
-}
 function spiritDetails(g,M,S){
-  M.hull.map=M.port.map=null;M.hull.color.set(0xdddccf);M.port.color.set(0xdddccf);M.grey.color.set(0xe2e0d5);
-  const yellow=new THREE.MeshPhysicalMaterial({color:0xe0dfd3,roughness:.35,metalness:.16,clearcoat:.6});
+  M.hull.map=M.port.map=null;M.hull.color.set(0xece9dd);M.port.color.copy(M.hull.color);
+  M.grey.map=null;M.grey.color.set(0xe7e4d9);
+  const enamel=new THREE.MeshPhysicalMaterial({color:0xeeece1,roughness:.33,metalness:.08,clearcoat:.58});
+  const trim=new THREE.MeshStandardMaterial({color:0x334b63,roughness:.42});
+  // Twin planing shoes sweep into the foredeck; the centre bow remains visible between them.
   for(const side of [-1,1]){
-    box(g,yellow,.2,.79,side*.96,6.6,.20,.59);
-    tube(g,yellow,[-1,.75,side*.1],[-.8,.79,side*1.2],.12);
-    label(g,'SPIRIT',.4,.98,side*1.27,2.2,.36,side<0?Math.PI:0);
+    const z=side*1.0;
+    fairing(g,enamel,z,[[-1.93,.66,.09,.22],[-1.4,.76,.16,.32],[.42,.81,.21,.35],[1.95,.77,.15,.29],[3.50,.70,.055,.13],[3.87,.65,.018,.022]]);
+    tube(g,trim,[-1.4,.8,z+side*.315],[.42,.82,z+side*.35],.018);
+    tube(g,trim,[.42,.82,z+side*.35],[1.95,.77,z+side*.29],.018);
+    // The two intakes face forward alongside the cockpit.
+    const intakeZ=side*.49;
+    fairing(g,enamel,intakeZ,[[-2.65,1.19,.27,.16],[-1.68,1.39,.44,.3],[-.48,1.41,.48,.34],[-.20,1.44,.46,.33]]);
+    const mouth=mesh(g,new THREE.CircleGeometry(1,28),M.rubber,-.192,1.44,intakeZ);
+    mouth.rotation.y=Math.PI/2;mouth.scale.set(.27,.385,1);
+    label(g,S.number,.30,.88,side*1.34,2.6,.26,side<0?Math.PI:0,'#283951');
   }
-  const engine=mesh(g,new THREE.CylinderGeometry(.38,.43,2.8,24),M.steel,-1.7,1.15,0);engine.rotation.z=Math.PI/2;
-  for(const side of [-1,1]){const intake=mesh(g,new THREE.SphereGeometry(1,18,12),M.dark,-.9,1.48,side*.43);intake.scale.set(.7,.47,.05);}
-  const nozzle=mesh(g,new THREE.CylinderGeometry(.25,.34,.35,20),M.dark,-3.2,1.15,0);nozzle.rotation.z=Math.PI/2;
-  box(g,yellow,-2,1.0,0,3.6,.42,.75);
-  const canopy=mesh(g,new THREE.SphereGeometry(1,20,16),M.glass,.6,1.45,0);canopy.scale.set(1.15,.48,.38);
-  box(g,yellow,-3.1,1.8,0,.9,1.25,.055);box(g,yellow,-3.1,2.5,0,.92,.12,2.1);
+  fairing(g,enamel,0,[[-3.76,1.16,.30,.36],[-2.8,1.25,.49,.6],[-1.27,1.27,.58,.68],[-.22,1.22,.51,.5]]);
+  const exhaust=mesh(g,new THREE.TorusGeometry(.267,.047,8,28),M.steel,-3.775,1.16,0);
+  exhaust.rotation.y=Math.PI/2;
+  mesh(g,new THREE.CircleGeometry(.265,28),M.rubber,-3.78,1.16,0).rotation.y=-Math.PI/2;
+  fairing(g,enamel,0,[[1.20,1.36,.15,.37],[1.76,1.18,.11,.30],[2.68,.82,.045,.16]]);
+  fairing(g,M.glass,0,[[-.24,1.65,.15,.34],[-.05,1.81,.23,.42],[.32,1.82,.25,.45],[.80,1.81,.24,.445],[1.12,1.76,.215,.42],[1.42,1.55,.19,.386],[1.58,1.44,.09,.34]]);
+  const fin=(y,x,l,w)=>({y,points:chamferPlan(x,0,l,w,w*.3)});
+  mesh(g,ringSolid([fin(1.49,-2.80,1.68,.22),fin(2.67,-3.15,.81,.12)]).geometry,enamel);
+  fairing(g,enamel,0,[[-3.64,2.68,.018,1.11],[-3.40,2.70,.09,1.24],[-3.05,2.69,.08,1.28],[-2.76,2.64,.017,1.20]]);
   return {};
 }
 function yamatoDetails(g,M,S){
-  const wood=new THREE.MeshStandardMaterial({color:0x94806a,roughness:.85});
-  for(let z=-15;z<=15;z+=1.2)box(g,wood,-2,S.deckY+.02,z,173,.035,.75);
-  for(const [y,l,w] of [[18.5,32,19],[24.6,25,16],[29.5,21,15],[33.1,20,13]]){
-    box(g,M.grey,20,y,0,l,.3,w);rail(g,M.steel,[[20-l/2,-w/2],[20+l/2,-w/2],[20+l/2,w/2],[20-l/2,w/2]],y+.15);
+  // The pagoda is a stack of winged galleries around a shorter, solid tower.
+  for(const [x,y,l,w] of [[19,18.5,32,19],[20,24.6,25,18],[20,29.5,22,17],[20,33.1,20,15],[19,38.1,12,14]]){
+    const plan=chamferPlan(x,0,l,w,Math.min(3,w*.18));
+    mesh(g,ringSolid([{y:y-.34,points:plan},{y,points:plan}]).geometry,M.grey);
+    rail(g,M.steel,[...plan,plan[0]],y,{height:.76,spacing:3.1,radius:.048});
+    for(const side of [-1,1])for(const offset of [-.25,.25]){
+      tube(g,M.grey,[x+l*offset,y-1.65,side*(w/2-2.0)],[x+l*offset,y-.25,side*(w/2-.23)],.14);
+    }
   }
-  const funnel=mesh(g,ringSolid([{y:11,points:chamferPlan(-12,0,17,12,2)},{y:29,points:chamferPlan(-18,0,15,10,2)}]).geometry,M.grey);
-  box(g,M.dark,-18,29.1,0,13,.2,8);
+  mesh(g,ringSolid([
+    {y:33,points:chamferPlan(20,0,15,11,2.1)},
+    {y:37.8,points:chamferPlan(19,0,10.5,9,2.3)},
+    {y:40.3,points:chamferPlan(19,0,8.3,7.7,1.9)},
+  ]).geometry,M.grey);
+  const finder=mesh(g,new THREE.CylinderGeometry(.84,1.0,16,12),M.grey,19,40.4,0);
+  finder.rotation.x=Math.PI/2;
+  for(const side of [-1,1]){
+    box(g,M.dark,19,40.55,side*7.9,1.65,.85,.38);
+    for(let i=0;i<6;i++)box(g,M.glass,15.5+i*1.4,36.55,side*4.79,.93,.69,.085);
+  }
+  mesh(g,ringSolid([{y:11,points:chamferPlan(-12,0,17,12,2.8)},{y:29,points:chamferPlan(-18,0,15,10,2.7)}]).geometry,M.grey);
+  mesh(g,ringSolid([{y:27.9,points:chamferPlan(-17.65,0,15.35,10.34,2.7)},{y:30,points:chamferPlan(-18.3,0,15.34,10.3,2.7)}]).geometry,M.dark);
+  for(let z=-3;z<=3;z+=1.5)tube(g,M.steel,[-23.5,30.08,z],[-13.05,30.08,z],.10);
   for(const side of [-1,1])for(let x=-48;x<45;x+=11){const raft=mesh(g,new THREE.CapsuleGeometry(.65,3.5,4,12),M.grey,x,12,side*15.5);raft.rotation.z=Math.PI/2;}
-  const spin=mast(g,M,20,33,0,18,11);mast(g,M,-46,13,0,23,7);
+  const spin=mast(g,M,19,40.8,0,6.5,6.2);mast(g,M,-46,13,0,23,7);
+  // Stern aircraft-handling deck and crane, visible above the rear sheer line.
+  const D=S.deckY;
+  for(const side of [-1,1]){
+    tube(g,M.grey,[-109,D,side*2.7],[-109,D+9,side*.83],.34);
+    tube(g,M.steel,[-109,D+8.7,side*.83],[-120,D+13,side*.48],.15);
+    tube(g,M.steel,[-109,D+5.8,side*1.55],[-120,D+13,side*.48],.13);
+    tube(g,M.steel,[-46,33,0],[-65,D+.35,side*7],.065);
+    tube(g,M.steel,[-46,33,0],[19,45,side*1.3],.07);
+    for(const dz of [-.62,.62])tube(g,M.steel,[-119,D+.18,side*4+dz],[-93,D+.18,side*8+dz],.12);
+  }
+  tube(g,M.steel,[-120,D+13,0],[-120,D+8.4,0],.075);
   for(const side of [-1,1])label(g,'大和',-109,5.5,side*11.5,7,2,side<0?Math.PI:0);
   return {spin};
 }
 function typhoonDetails(g,M,S){
-  M.hull.color.set(0x363d41);M.port.color.set(0x363d41);M.grey.color.set(0x323c42);M.deck.color.set(0x39454a);
+  const rubber=new THREE.MeshStandardMaterial({color:0x3a4042,roughness:.72,metalness:.07});
+  const panel=new THREE.MeshStandardMaterial({color:0x383e40,roughness:.77,metalness:.05});
+  const D=S.deckY;
+  // The long, shallow casing crown blends the flat centreline into the shoulders.
+  // Its width follows the same section outline used for the visible hull.
+  const stations=[-.48,-.42,-.32,-.18,.05,.24,.34,.41,.465,.49];
+  const crownAt=x=>.54*Math.cos(Math.PI*x/S.length);
+  fairing(g,rubber,0,stations.map(f=>{
+    const x=S.length*f;
+    return [x,D-.48, .48+crownAt(x),S.deckHalfWidthAt(x,1)];
+  }),36);
+  M.grey.map=null;M.grey.color.copy(rubber.color);
   for(const side of [-1,1])for(let i=0;i<10;i++){
-    const hatch=mesh(g,new THREE.CylinderGeometry(2.4,2.4,.09,20),M.dark,13+i*4.8,S.deckY+.07,side*4.5);
-    box(g,M.steel,13+i*4.8,S.deckY+.13,side*4.5,.1,.04,4.2);
+    const x=11+i*4.7,z=side*3.4;
+    const skin=D-.48+(.48+crownAt(x))*Math.sqrt(1-(z/S.deckHalfWidthAt(x,1))**2);
+    const hatch=box(g,panel,x,skin+.055,z,4.45,.11,5.55);
+    hatch.rotation.x=side*.027;hatch.rotation.z=-.54*Math.PI/S.length*Math.sin(Math.PI*x/S.length);
   }
-  for(const x of [-17,-13])tube(g,M.steel,[x,14.4,0],[x,17.4,0],.25);
+  fairing(g,rubber,0,[[-37,D,.35,1.3],[-29,D+.55,1.48,4.7],[-21,D+.95,2.07,6.55],[-10,D+1.05,2.12,6.7],[-4,D+.78,1.75,5.1],[3,D+.18,.82,2.1],[6,D+.05,.28,.65]]);
+  for(const [x,h] of [[-21,2.3],[-17,3.5],[-13,2.85]]){
+    tube(g,M.rubber,[x,14.35,0],[x,14.4+h,0],.19);
+    tube(g,M.steel,[x,14.1+h,0],[x,14.9+h,0],.10);
+  }
   const periscope=new Periscope(S.periscope);g.add(periscope.group);
+  const sternFin=(y,x,l,w)=>({y,points:chamferPlan(x,0,l,w,w*.35)});
+  mesh(g,ringSolid([sternFin(-.2,-74.3,19.4,2.3),sternFin(5.4,-75.4,10.8,1.52),sternFin(11.1,-77.3,5.65,.86)]).geometry,rubber);
   for(const side of [-1,1]){
-    const plane=box(g,M.grey,-20,6.5,side*9,9,.4,8);plane.rotation.z=.045;
-    box(g,M.grey,-78,-1,side*12,7,.5,9);
+    const tail=[[-78.8,side*4.0],[-80.0,side*14.1],[-76.9,side*14.25],[-70.2,side*4.5]];
+    mesh(g,ringSolid([{y:-.38,points:tail},{y:.10,points:tail}]).geometry,rubber);
+    fairing(g,rubber,side*5,[[-84.1,-4.7,.72,.67],[-81.7,-4.65,.90,.85],[-76.2,-4.2,1.38,1.25],[-69.5,-3.6,2.20,1.85]]);
+    for(let x=-20.3;x<=-10;x+=1.65)box(g,M.glass,x,13.54,side*3.88,1.04,.55,.07);
   }
-  for(let i=0;i<12;i++)box(g,M.dark,-15+i*1.2,14.43,-2,.38,.03,.3);
-  label(g,'941',-14,10.5,4.1,4,2);label(g,'941',-14,10.5,-4.1,4,2,Math.PI);
   return {periscope};
 }
 const none=()=>{};
 export const createHoubei=o=>createNavalVessel(HOUBEI,{...o,decorate:houbeiDetails});
-export const createLiaoning=o=>createNavalVessel(LIAONING,{...o,decorate:liaoningDetails});
+export const createLiaoning=o=>createNavalVessel(LIAONING,{...o,glazing:liaoningIsland,fittings:liaoningGalleries,decorate:liaoningDeck});
 export const createSpirit=o=>createNavalVessel(SPIRIT,{...o,decorate:spiritDetails,glazing:none,fittings:none});
 export const createYamato=o=>createNavalVessel(YAMATO,{...o,decorate:yamatoDetails});
 export const createIowa=o=>createNavalVessel(IOWA,{...o,decorate:battleshipDetails});
