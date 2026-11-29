@@ -11,8 +11,6 @@ function containerDetails(g,M,S){
     OOCL:{paint:0xf0ede3,mark:'OOCL',ink:'#b32d35'},
   }[S.cargo.brand];
   for(const side of [-1,1]){
-    if(!S.appearance.paintHullMarkings)
-      modelLabel(g,S.cargo.brand,10,S.deckY*.57,side*S.beamWater*.5005,86,8,side<0?Math.PI:0,S.cargo.brand==='OOCL'?'#ac3237':'#e3e5d9');
     for(const h of S.houses.filter((_,i)=>i%3===1))gallery(g,M,{x:h.x,y:h.y1,z:side*(h.w1/2+.6),length:h.l1,width:1.1});
     liferafts(g,M,{x:S.bridgeX-8,y:S.deckY+8,z:side*S.beamWater*.38,count:5});
     const boat=mesh(g,new THREE.CapsuleGeometry(1.6,5.2,5,18),M.orange,S.bridgeX-17,S.deckY+10,side*S.beamWater*.38);boat.rotation.z=Math.PI/2;boat.scale.z=.70;
