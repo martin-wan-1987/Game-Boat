@@ -129,6 +129,36 @@ function spiritDetails(g,M,S){
   fairing(g,enamel,0,[[-3.64,2.68,.018,1.11],[-3.40,2.70,.09,1.24],[-3.05,2.69,.08,1.28],[-2.76,2.64,.017,1.20]]);
   return {};
 }
+function yamatoFunnel(g,M,deckhouseRoof){
+  const stack=new THREE.Group();
+  // Stretch circular sections fore and aft, then rake their centres towards the stern.
+  stack.matrixAutoUpdate=false;
+  stack.matrix.set(
+    1.5,-.42,0,-10.8,
+    0,1,0,deckhouseRoof,
+    0,0,1,0,
+    0,0,0,1,
+  );
+  g.add(stack);
+
+  // Radius and height in the stack's local frame. Each finish starts on the
+  // last ring of the preceding finish, including the return down the throat.
+  const blackBand=[5.05,14.4], lip=[4.98,20.35];
+  const surfaces=[
+    [M.grey,[[7.8,-.1],[7.35,2.2],[6.2,5.8],[5.25,11.2],blackBand]],
+    [M.dark,[blackBand,[5.16,14.65],[5.23,19.8],[5.36,20.02],[5.36,lip[1]],lip,
+      [4.80,19.95],[4.48,16.4],[0,16.4]]],
+  ];
+  for(const [material,profile] of surfaces){
+    const meridian=profile.map(([radius,height])=>new THREE.Vector2(radius,height));
+    mesh(stack,new THREE.LatheGeometry(meridian,32),material);
+  }
+  const [radius,height]=lip;
+  for(const fraction of [-.72,-.36,0,.36,.72]){
+    const x=radius*fraction,z=radius*Math.sqrt(1-fraction*fraction);
+    tube(stack,M.steel,[x,height-.24,-z],[x,height-.24,z],.085);
+  }
+}
 function yamatoDetails(g,M,S){
   // The pagoda is a stack of winged galleries around a shorter, solid tower.
   for(const [x,y,l,w] of [[19,18.5,32,19],[20,24.6,25,18],[20,29.5,22,17],[20,33.1,20,15],[19,38.1,12,14]]){
@@ -150,9 +180,7 @@ function yamatoDetails(g,M,S){
     box(g,M.dark,19,40.55,side*7.9,1.65,.85,.38);
     for(let i=0;i<6;i++)box(g,M.glass,15.5+i*1.4,36.55,side*4.79,.93,.69,.085);
   }
-  mesh(g,ringSolid([{y:11,points:chamferPlan(-12,0,17,12,2.8)},{y:29,points:chamferPlan(-18,0,15,10,2.7)}]).geometry,M.grey);
-  mesh(g,ringSolid([{y:27.9,points:chamferPlan(-17.65,0,15.35,10.34,2.7)},{y:30,points:chamferPlan(-18.3,0,15.34,10.3,2.7)}]).geometry,M.dark);
-  for(let z=-3;z<=3;z+=1.5)tube(g,M.steel,[-23.5,30.08,z],[-13.05,30.08,z],.10);
+  yamatoFunnel(g,M,S.houses[0].y1);
   for(const side of [-1,1])for(let x=-48;x<45;x+=11){const raft=mesh(g,new THREE.CapsuleGeometry(.65,3.5,4,12),M.grey,x,12,side*15.5);raft.rotation.z=Math.PI/2;}
   const spin=latticeMast(g,M,{x:19,y:40.8,height:6.5,width:6.2});
   latticeMast(g,M,{x:-46,y:13,height:23,width:7});
