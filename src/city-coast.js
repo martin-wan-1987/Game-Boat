@@ -3,7 +3,13 @@ export const STEPS_PER_SECTOR = 18;
 export const CITY_SCALE = Math.sqrt(3);
 export const EXPANSION_FRACTION = .05;
 export const PORT_ANGLE = 1.5 * Math.PI;
-const portHalfChannel = 8 * Math.PI / 180;
+export const PORT_HALF_CHANNEL = 8 * Math.PI / 180;
+
+// The two mountain sectors and two airport sectors stay on original bedrock.
+export const RECLAMATION_SECTORS = Object.freeze([0, 5, 6, 7]);
+export function reclamationSector(completed) {
+  return RECLAMATION_SECTORS[completed % RECLAMATION_SECTORS.length];
+}
 
 const TAU = 2 * Math.PI;
 const sides = SECTOR_COUNT * STEPS_PER_SECTOR;
@@ -20,7 +26,7 @@ const original = Array.from({length: sides}, (_, i) => CITY_SCALE * oldRadius(i 
 // Zero displacement and zero slope at both ends keep neighbouring sea walls joined.
 const weights = original.map((_, i) => {
   const position = (i % STEPS_PER_SECTOR) / STEPS_PER_SECTOR;
-  const offChannel = Math.acos(Math.cos(i * angleStep - PORT_ANGLE)) - portHalfChannel;
+  const offChannel = Math.acos(Math.cos(i * angleStep - PORT_ANGLE)) - PORT_HALF_CHANNEL;
   // Preserve one additional mesh edge so interpolated faces cannot cut the
   // shipping lane. Ease the reclamation outward beyond its two banks.
   const bank = Math.min(1, Math.max(0, (offChannel-angleStep) / (.25*TAU/SECTOR_COUNT)));
@@ -46,7 +52,10 @@ const sectors = Array.from({length: SECTOR_COUNT}, (_, sector) => {
 
 export function cityCoast(count = 0) {
   const gains = sectors.map(({linear, quadratic}, sector) => {
-    const parcels = Math.floor((count + SECTOR_COUNT - 1 - sector) / SECTOR_COUNT);
+    const order = RECLAMATION_SECTORS.indexOf(sector);
+    if (order < 0) return 0;
+    const cycle = RECLAMATION_SECTORS.length;
+    const parcels = Math.floor(count / cycle) + Math.min(1, Math.max(0, count % cycle - order));
     const area = parcels * parcelArea;
     return 2 * area / (linear + Math.sqrt(linear * linear + 4 * quadratic * area));
   });

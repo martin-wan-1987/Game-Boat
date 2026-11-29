@@ -359,8 +359,8 @@ class Game {
         this.rig.walkRun = !this.rig.walkRun;
         this.hud.pushLog(this.rig.walkRun ? '甲板行走 · 奔跑' : '甲板行走 · 慢行', this.time);
       },
-      onZoom: (d) => {
-        if(this.mode==='city')this.city.zoom(d);
+      onZoom: (d,pointer) => {
+        if(this.mode==='city')this.city.zoom(d,pointer);
         else if (this.rig.mode === 'orbit') this.rig.zoomBy(d);
       },
       onCityAction: (action) => this.cityAction(action),

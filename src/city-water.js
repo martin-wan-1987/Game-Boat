@@ -1,76 +1,95 @@
 import * as THREE from 'three';
-import {CityWaveField, runoffDepth, runoffReach, seaSurge} from './city-wave.js';
+import {CityWaveField, runoffHead, inlandLimit, shoaling, seaSurge} from './city-wave.js';
+import {STORM_HEIGHT_LIMIT, filteredStormAt, stormGLSL, stormShelter} from './city-storm.js';
 
 const TAU = 2 * Math.PI;
 
 // Each angular row starts on the same coast polygon as the wall. No triangle
 // connects the outer sea to the inner runoff mesh across a defended shoreline.
-function ribbon(angles, landscape, inland) {
-  const steps = inland ? 64 : 116;
-  const rowLength = steps + 1, count = angles.length * rowLength;
-  const positions = new Float32Array(3 * count), distances = new Float32Array(count);
-  const ridges = inland ? new Float32Array(count) : null;
-  const indices = [];
-  for (let row = 0; row < angles.length; row++) {
-    const {sin, cos, radius} = angles[row];
-    let ridge = -Infinity;
-    for (let col = 0; col <= steps; col++) {
-      const i = row * rowLength + col, f = col / steps;
-      const distance = inland ? -radius * f ** 1.45 : 3100 * Math.expm1(f * 3.5) / Math.expm1(3.5);
-      const x = sin * (radius + distance), z = cos * (radius + distance);
-      const y = inland ? landscape.groundHeight(x,z) : 0;
-      positions.set([x,y,z], 3 * i);
-      distances[i] = distance;
-      if (inland) {
-        ridge = Math.max(ridge,y);
-        ridges[i] = ridge;
-      }
-      if (row > 0 && col > 0) {
-        const a = i - rowLength - 1, b = i - rowLength, c = i, d = i - 1;
-        if (inland) indices.push(a,d,b, d,c,b);
-        else indices.push(a,b,d, d,b,c);
-      }
-    }
+function ribbon(rows,inland) {
+  const steps=inland ? 72 : 144, rowLength=steps+1, count=rows*rowLength;
+  const positions=new Float32Array(3*count), distances=new Float32Array(count);
+  const ridges=new Float32Array(count), coastal=new Float32Array(3*count), gains=new Float32Array(count);
+  const spacing=new Float32Array(count), indices=[];
+  const offsets=Float64Array.from({length:rowLength},(_,col)=>{
+    const f=col/steps;
+    return inland ? -f : 6400*Math.expm1(f*4.5)/Math.expm1(4.5);
+  });
+  for(let row=1;row<rows;row++) for(let col=1;col<=steps;col++) {
+    const c=row*rowLength+col, d=c-1, b=c-rowLength, a=b-1;
+    if(inland) indices.push(a,d,b,d,c,b);
+    else indices.push(a,b,d,d,b,c);
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions,3));
-  geometry.setAttribute('crossShore', new THREE.BufferAttribute(distances,1));
-  // Runoff carries bed displacement and depth. The sea carries height and both slopes.
-  const channels = inland ? 2 : 3;
-  const levels = new THREE.BufferAttribute(new Float32Array(channels * count),channels).setUsage(THREE.DynamicDrawUsage);
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
+  geometry.setAttribute('coastal',new THREE.BufferAttribute(coastal,3));
+  if(!inland) geometry.setAttribute('spacing',new THREE.BufferAttribute(spacing,1));
+  const channels=inland ? 2 : 3;
+  const levels=new THREE.BufferAttribute(new Float32Array(channels*count),channels).setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute('surface',levels);
   geometry.setIndex(indices);
-  geometry.computeBoundingSphere();
-  return {geometry, levels, distances, ridges, positions, rowLength};
+  return {geometry,levels,distances,ridges,positions,coastal,gains,spacing,rowLength,offsets,inland};
+}
+
+function surveyRow(mesh,row,profile,angleStep,landscape) {
+  const {rowLength,positions,distances,coastal,ridges,gains,spacing,offsets,inland}=mesh;
+  const {angle,sin,cos,radius,shoreRadius}=profile, start=row*rowLength;
+  const extent=inland ? Math.min(radius,inlandLimit) : 1;
+  let crest=-Infinity;
+  for(let col=0;col<rowLength;col++) {
+    const i=start+col,distance=extent*offsets[col],r=radius+distance;
+    const x=sin*r,z=cos*r,y=landscape.groundHeight(x,z),foot=r-shoreRadius;
+    positions[3*i]=x;positions[3*i+1]=inland ? y : 0;positions[3*i+2]=z;
+    distances[i]=distance;coastal[3*i]=foot;coastal[3*i+1]=stormShelter(angle,foot);coastal[3*i+2]=y;
+    gains[i]=shoaling(y);
+    if(inland) {crest=Math.max(crest,y);ridges[i]=crest;}
+  }
+  if(!inland) {
+    // For each point, recover the hydraulic head lost over any ridge seaward of it.
+    for(let col=rowLength-1;col>=0;col--) {
+      const i=start+col,local=coastal[3*i+2]/gains[i];
+      ridges[i]=Math.max(0,crest-local);crest=Math.max(crest,local);
+      const radialSpan=distances[start+Math.min(rowLength-1,col+1)]-distances[start+Math.max(0,col-1)];
+      spacing[i]=Math.max(radialSpan*.5,(radius+distances[i])*angleStep);
+    }
+    profile.barrier=Math.max(profile.barrier,crest);
+  }
+}
+
+function uploadRow(attribute,row,length) {
+  attribute.addUpdateRange(row*length*attribute.itemSize,length*attribute.itemSize);
+  attribute.needsUpdate=true;
 }
 
 const surfaceVertex = /* glsl */`
   uniform float clockTime;
-  attribute float crossShore;
+  attribute vec3 coastal;
   #ifdef INLAND
     attribute vec2 surface;
   #else
     attribute vec3 surface;
-    varying vec2 seaSlope;
+    attribute float spacing;
+    varying vec4 seaField;
+    ${stormGLSL}
   #endif
   varying vec3 seaPosition;
-  varying float crest, shoreDistance, waterDepth;
+  varying float crest,shoreDistance,waterDepth;
   void main() {
-    shoreDistance = crossShore;
-    waterDepth = surface.y;
-    seaPosition = position;
-    seaPosition.y += surface.x;
+    shoreDistance=coastal.x;
+    seaPosition=position;
     #ifdef INLAND
-      crest = surface.y * 1.6;
+      seaPosition.y+=surface.x;
+      waterDepth=surface.y;
+      crest=max(0.,surface.y)*1.8;
     #else
-      // Wind ripples die out against the toe. They add no hydraulic head to the wall.
-      vec2 radial = normalize(position.xz), along = vec2(radial.y,-radial.x);
-      vec2 k1 = vec2(.072,.033), k2 = vec2(-.046,.082);
-      float p1 = dot(position.xz,k1)-clockTime*.94, p2 = dot(position.xz,k2)+clockTime*.64;
-      float toe = smoothstep(1.,10.,crossShore);
-      seaPosition.y += toe * (.23*sin(p1)+.13*sin(p2));
-      seaSlope = radial*surface.y + along*surface.z + toe*(.23*cos(p1)*k1+.13*cos(p2)*k2);
-      crest = surface.x;
+      vec2 radial=normalize(position.xz), along=vec2(radial.y,-radial.x);
+      vec4 storm=filteredStormAt(position.xz,clockTime,shoreDistance,coastal.y,spacing);
+      float freeWind=1.-smoothstep(0.,${STORM_HEIGHT_LIMIT},surface.x);
+      float head=surface.x+storm.x*freeWind;
+      waterDepth=head-coastal.z;
+      seaPosition.y=max(coastal.z,head);
+      seaField=vec4(radial*surface.y+along*surface.z,coastal.y,freeWind);
+      crest=min(surface.x*.15,max(0.,waterDepth)*.9);
     #endif
     gl_Position = projectionMatrix*modelViewMatrix*vec4(seaPosition,1.);
   }
@@ -83,25 +102,32 @@ const surfaceFragment = /* glsl */`
   varying vec3 seaPosition;
   varying float crest,shoreDistance,waterDepth;
   #ifndef INLAND
-    varying vec2 seaSlope;
+    varying vec4 seaField;
+    ${stormGLSL}
   #endif
   float hash21(vec2 p){p=fract(p*vec2(.1031,.11369));p+=dot(p,p.yx+19.19);return fract((p.x+p.y)*p.x);}
   float grain(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y);}
   void main() {
-    #ifdef INLAND
-      if(waterDepth <= .025) discard;
-    #endif
+    if(waterDepth <= .025) discard;
     vec2 p=seaPosition.xz;
     vec3 view=normalize(cameraPosition-seaPosition);
     float footprint=max(length(dFdx(p)),length(dFdy(p)));
+    float windFoam=0.;
     #ifdef INLAND
       vec3 facet=normalize(cross(dFdx(seaPosition),dFdy(seaPosition)));
       vec2 baseSlope=-facet.xz/max(facet.y,.05);
     #else
-      vec2 baseSlope=seaSlope;
+      vec4 storm=filteredStormAt(p,clockTime,shoreDistance,seaField.z,footprint);
+      // Fine whitecap contrast falls into the sea haze before the horizon.
+      // Nearshore breakers stay readable from the elevated city camera.
+      float offshoreFade=smoothstep(90.,1600.,max(0.,shoreDistance));
+      float visibility=mix(1.,.07,offshoreFade)*mix(.18,1.,smoothstep(.05,.29,view.y));
+      vec2 baseSlope=seaField.xy+storm.yz*seaField.w*mix(.35,1.,sqrt(visibility));
+      windFoam=storm.w*seaField.w*visibility;
     #endif
     vec2 advect=vec2(clockTime*.23,-clockTime*.12);
-    float broad=grain(p*.032+advect*.13), middle=grain(p*.087-advect*.062);
+    float broad=mix(grain(p*.032+advect*.13),.5,smoothstep(6.,20.,footprint));
+    float middle=mix(grain(p*.087-advect*.062),.5,smoothstep(2.,8.,footprint));
     vec2 warp=vec2(broad,middle)*4.;
     vec2 uv=(p+warp*.55-advect)*.008;
     vec2 rough=texture2D(rippleMap,uv).rg*2.-1.;
@@ -110,45 +136,49 @@ const surfaceFragment = /* glsl */`
     vec3 normal=normalize(vec3(-slope.x,1.,-slope.y));
     float fresnel=pow(1.-max(0.,dot(normal,view)),3.);
     float shoal=1.-smoothstep(0.,76.,shoreDistance);
-    vec3 ocean=mix(vec3(.019,.084,.128),vec3(.035,.145,.146),shoal)*(.85+.26*broad);
+    vec3 ocean=mix(vec3(.012,.049,.078),vec3(.020,.103,.109),shoal)*(.85+.26*broad);
     ocean*=.76+.36*max(dot(normal,sunDirection),0.);
-    ocean=mix(ocean,vec3(.30,.43,.49),fresnel*.77);
+    ocean=mix(ocean,vec3(.18,.28,.33),fresnel*.68);
     ocean+=vec3(1.,.81,.59)*pow(max(dot(reflect(-sunDirection,normal),view),0.),65.)*.17;
     ocean*=mix(.50,1.,smoothstep(1.,9.,abs(shoreDistance)));
     float drift=grain(p*.074+warp*.41-advect*.24);
     float sheet=texture2D(foamMap,(p+warp-advect)*.021).a;
     float lace=texture2D(foamMap,(p+vec2(middle,broad)*4.+advect)*.078).a;
-    float foam=smoothstep(2.,13.,crest+(drift-.50)*5.)
-      *(.09+.56*smoothstep(.30,.58,sheet)+.33*smoothstep(.37,.61,lace));
+    float foam=max(windFoam,smoothstep(1.,15.,crest+(drift-.50)*4.))
+      *(.07+.57*smoothstep(.34,.66,sheet)+.30*smoothstep(.40,.68,lace));
     float rim=(1.-smoothstep(.6,5.,abs(shoreDistance-3.)))*smoothstep(.40,.72,drift+.12*lace)*.43;
     ocean=mix(ocean,vec3(.77,.85,.80),clamp(foam+rim,0.,.94));
-    float haze=smoothstep(600.,2250.,distance(cameraPosition,seaPosition));
-    gl_FragColor=vec4(mix(ocean,horizonColor,haze),1.);
+    float haze=smoothstep(1400.,5800.,length(p));
+    gl_FragColor=vec4(mix(ocean,horizonColor,haze),smoothstep(.025,1.1,waterDepth));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
 function surfaceMaterial(uniforms,inland) {
-  return new THREE.ShaderMaterial({uniforms, defines: inland ? {INLAND:1} : {},
+  return new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:true, defines: inland ? {INLAND:1} : {},
     vertexShader:surfaceVertex,fragmentShader:surfaceFragment});
 }
 
 const dropsPerRay = 8;
 function sprayGeometry(angles) {
-  const positions = [], seeds = [];
-  for (const {sin,cos,radius} of angles) {
-    const index = positions.length / 3;
-    for (let n=0; n<dropsPerRay; n++) {
-      const i = index + n;
-      positions.push(radius * sin,0,radius * cos);
-      seeds.push((i*.61803399)%1,(i*.75487767)%1,(i*.41421356)%1);
+  const positions=[], seeds=[], shelters=[];
+  for(const {angle} of angles) {
+    for(const foot of [1,0]) {
+      const index=positions.length/3;
+      for(let n=0;n<dropsPerRay;n++) {
+        const i=index+n;
+        positions.push(0,0,0);
+        seeds.push((i*.61803399)%1,(i*.75487767)%1,(i*.41421356)%1);
+        shelters.push(foot,stormShelter(angle,0));
+      }
     }
   }
-  const geometry = new THREE.BufferGeometry();
+  const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   geometry.setAttribute('seeds',new THREE.Float32BufferAttribute(seeds,3));
-  geometry.setAttribute('contact',new THREE.BufferAttribute(new Float32Array(positions.length/3),1).setUsage(THREE.DynamicDrawUsage));
+  geometry.setAttribute('breakSite',new THREE.Float32BufferAttribute(shelters,2));
+  geometry.setAttribute('contact',new THREE.BufferAttribute(new Float32Array(2*positions.length/3),2).setUsage(THREE.DynamicDrawUsage));
   return geometry;
 }
 
@@ -156,16 +186,20 @@ function sprayMaterial(uniforms) {
   return new THREE.ShaderMaterial({uniforms, transparent:true,depthWrite:false,
     vertexShader: /* glsl */`
       uniform float clockTime,pointScale;
-      attribute float contact;
+      attribute vec2 contact,breakSite;
       attribute vec3 seeds;
+      ${stormGLSL}
       varying float opacity;
       void main(){
         vec2 outward=normalize(position.xz), side=vec2(-outward.y,outward.x);
         float age=fract(clockTime*.9+seeds.x);
-        float force=smoothstep(1.,10.,contact);
-        float lift=4.*age*(1.-age)*contact*(.32+.85*seeds.y);
-        vec2 kick=(outward+side*(seeds.z-.5))*(1.5+age*(4.+contact*.6));
-        vec3 p=vec3(position.x+kick.x,contact+lift,position.z+kick.y);
+        vec4 wind=stormAt(position.xz,clockTime,0.,breakSite.y);
+        float surf=breakSite.x*max(0.,wind.x)*wind.w;
+        float pressure=min(20.,max(surf,contact.y));
+        float force=smoothstep(.5,5.,pressure);
+        float lift=4.*age*(1.-age)*pressure*(.30+.85*seeds.y);
+        vec2 kick=(outward+side*(seeds.z-.5))*(1.5+age*(4.+pressure*.55));
+        vec3 p=vec3(position.x+kick.x,max(surf,contact.x)+lift,position.z+kick.y);
         vec4 mv=modelViewMatrix*vec4(p,1.);
         opacity=force*(1.-age)*(.32+.38*seeds.z);
         gl_PointSize=clamp((.36+seeds.y*.95)*pointScale/max(1.,-mv.z),1.,45.);
@@ -186,36 +220,64 @@ function sprayMaterial(uniforms) {
 export class CityWater {
   constructor({landscape,rippleTex,foamTex,sunDirection,horizonColor}) {
     this.landscape = landscape;
-    this.field = new CityWaveField();
+    this.field = new CityWaveField(landscape);
     this.uniforms = {
       rippleMap:{value:rippleTex},foamMap:{value:foamTex},sunDirection:{value:sunDirection},
       horizonColor:{value:horizonColor},clockTime:{value:0},pointScale:{value:1},
     };
     this.group = new THREE.Group();
-    this.sea = new THREE.Mesh(undefined,surfaceMaterial(this.uniforms,false));
-    this.sea.name = '堤外海面';
-    this.flood = new THREE.Mesh(undefined,surfaceMaterial(this.uniforms,true));
-    this.flood.name = '堤内漫顶径流';
-    this.spray = new THREE.Points(undefined,sprayMaterial(this.uniforms));
-    this.spray.name = '堤面反溅浪花';
+    const count=landscape.coastSegments*2;
+    this.angles=Array.from({length:count+1},(_,i)=>{
+      const angle=(i%count)*TAU/count;
+      return {angle,sin:Math.sin(angle),cos:Math.cos(angle)};
+    });
+    this.outer=ribbon(this.angles.length,false);this.inner=ribbon(this.angles.length,true);
+    this.sea=new THREE.Mesh(this.outer.geometry,surfaceMaterial(this.uniforms,false));
+    this.sea.name='堤外海面';
+    this.flood=new THREE.Mesh(this.inner.geometry,surfaceMaterial(this.uniforms,true));
+    this.flood.name='堤内漫顶径流';
+    this.spray=new THREE.Points(sprayGeometry(this.angles),sprayMaterial(this.uniforms));
+    this.spray.name='堤面反溅浪花';
     this.group.add(this.sea,this.flood,this.spray);
     this.syncCoast();
     this.reset();
   }
 
   syncCoast() {
-    const count = this.landscape.coastSegments * 2;
-    this.angles = Array.from({length:count+1}, (_,i) => {
-      const angle = (i % count) * TAU / count;
-      const {x,z} = this.landscape.coastPoint(angle);
-      return {angle,sin:Math.sin(angle),cos:Math.cos(angle),radius:Math.hypot(x,z)};
-    });
-    this.outer = ribbon(this.angles,this.landscape,false);
-    this.inner = ribbon(this.angles,this.landscape,true);
-    for (const [mesh,geometry] of [[this.sea,this.outer.geometry],[this.flood,this.inner.geometry],[this.spray,sprayGeometry(this.angles)]]) {
-      mesh.geometry.dispose();
-      mesh.geometry = geometry;
+    const count=this.angles.length-1, dirty=new Uint8Array(count);
+    for(let i=0;i<count;i++) {
+      const profile=this.angles[i],a=profile.angle;
+      const wall=this.landscape.coastPoint(a),foot=this.landscape.shorePoint(a);
+      // Construction may change the slope while the completed defence is stationary.
+      const grade=this.landscape.constructionPoint(a,1);
+      const radius=Math.hypot(wall.x,wall.z),shoreRadius=Math.hypot(foot.x,foot.z),gradeRadius=Math.hypot(grade.x,grade.z);
+      if(radius===profile.radius && shoreRadius===profile.shoreRadius && gradeRadius===profile.gradeRadius) continue;
+      Object.assign(profile,{radius,shoreRadius,gradeRadius});
+      // Terrain triangles interpolate the two neighbouring angular columns.
+      dirty[(i+count-1)%count]=dirty[i]=dirty[(i+1)%count]=1;
     }
+    if(!dirty.includes(1)) return;
+    Object.assign(this.angles[count],this.angles[0]);
+    const sprayPosition=this.spray.geometry.attributes.position;
+    for(let row=0;row<=count;row++) {
+      if(!dirty[row%count]) continue;
+      const p=this.angles[row];
+      p.exposed=this.landscape.exposed(p.angle);
+      p.barrier=this.landscape.approachRidge(p.angle);
+      for(const mesh of [this.outer,this.inner]) {
+        surveyRow(mesh,row,p,TAU/count,this.landscape);
+        const attrs=mesh.geometry.attributes;
+        uploadRow(attrs.position,row,mesh.rowLength);uploadRow(attrs.coastal,row,mesh.rowLength);
+        if(!mesh.inland) uploadRow(attrs.spacing,row,mesh.rowLength);
+      }
+      for(let n=0;n<2*dropsPerRay;n++) {
+        const radius=n<dropsPerRay ? p.shoreRadius : p.radius;
+        sprayPosition.setXYZ(row*2*dropsPerRay+n,radius*p.sin,0,radius*p.cos);
+      }
+      uploadRow(sprayPosition,row,2*dropsPerRay);
+    }
+    for(const mesh of [this.sea,this.flood,this.spray]) mesh.geometry.computeBoundingSphere();
+    this.field.setApproaches(this.angles);
   }
 
   get incoming() { return this.field.incoming; }
@@ -229,14 +291,39 @@ export class CityWater {
     return this.field.landfall(levels);
   }
 
-  // Vessels and the mesh query the same travelling incident/reflected wave.
+  // Intersect the ship's vertical with the same two triangles the GPU draws.
+  // This includes the loss of unresolved wave bands at larger grid spacing.
   surgeAt(x,z) {
-    const angle = Math.atan2(x,z);
-    const point = this.landscape.coastPoint(angle);
-    const radius = Math.hypot(point.x,point.z);
-    const offshore = Math.hypot(x,z) - radius;
-    if (offshore < 0) return 0;
-    return this.field.raysAt(angle,radius).reduce((sum,ray)=>sum + seaSurge(ray,offshore),0);
+    const {positions,distances,rowLength,levels,coastal,spacing}=this.outer;
+    const count=this.angles.length-1, step=TAU/count;
+    const angle=THREE.MathUtils.euclideanModulo(Math.atan2(x,z),TAU);
+    const row=Math.min(count-1,Math.floor(angle/step)), phi=angle-row*step;
+    const r0=this.angles[row].radius,r1=this.angles[row+1].radius,r=Math.hypot(x,z);
+    const sin0=Math.sin(step-phi),sin1=Math.sin(phi),sinStep=Math.sin(step);
+    if(r*(r1*sin0+r0*sin1)<r0*r1*sinStep) return 0;
+    let lo=0,hi=rowLength-1;
+    // Intersection of the bearing with each straight edge of the ocean rings.
+    while(hi-lo>1) {
+      const mid=(lo+hi)>>>1, ra=r0+distances[mid],rb=r1+distances[mid];
+      if(ra*rb*sinStep < r*(rb*sin0+ra*sin1)) lo=mid;
+      else hi=mid;
+    }
+    const a=row*rowLength+lo,b=a+1,d=a+rowLength,c=d+1;
+    function bary(i,j,k) {
+      const xi=positions[3*i],zi=positions[3*i+2], ux=positions[3*j]-xi,uz=positions[3*j+2]-zi;
+      const vx=positions[3*k]-xi,vz=positions[3*k+2]-zi;
+      const det=ux*vz-uz*vx, wj=((x-xi)*vz-(z-zi)*vx)/det, wk=(ux*(z-zi)-uz*(x-xi))/det;
+      return [1-wj-wk,wj,wk];
+    }
+    let vertices=[a,b,d],weights=bary(a,b,d);
+    if(weights[0]<0) {vertices=[d,b,c];weights=bary(d,b,c);}
+    let height=0;
+    for(let k=0;k<3;k++) {
+      const id=vertices[k],src=id*3,surge=levels.array[src];
+      const storm=filteredStormAt(positions[src],positions[src+2],this.field.time,coastal[src],coastal[src+1],spacing[id]);
+      height+=weights[k]*(surge+storm.height*(1-THREE.MathUtils.smoothstep(surge,0,STORM_HEIGHT_LIMIT)));
+    }
+    return height;
   }
 
   update(time) {
@@ -245,31 +332,37 @@ export class CityWater {
     const {outer,inner} = this;
     const sea = outer.levels.array, flood = inner.levels.array;
     const contact = this.spray.geometry.attributes.contact;
-    sea.fill(0); flood.fill(0); contact.array.fill(0);
-    let overflowing = false;
-    for (let row = 0; row < this.angles.length; row++) {
-      const {angle,radius} = this.angles[row];
-      const rays = this.field.raysAt(angle,radius);
-      for (const ray of rays) {
-        const start = row * outer.rowLength, end = start + outer.rowLength;
-        for (let i=start; i<end; i++) sea[3*i] += seaSurge(ray,outer.distances[i]);
-        if (ray.excess <= 0) continue;
-        const first = row * inner.rowLength;
-        for (let i=first; i<first+inner.rowLength; i++) {
-          const inland = -inner.distances[i];
-          if (inland >= runoffReach(ray.excess)) break;
-          const depth = runoffDepth(ray,inland,inner.ridges[i]);
-          if (depth <= 0) continue;
-          const ground = inner.positions[3*i+1];
-          const drop = Math.max(0,inland-this.landscape.wallInnerCrest);
-          const lip = Math.max(0,ray.crown-ground) * Math.exp(-drop*.43);
-          flood[2*i] = Math.max(flood[2*i],lip + depth);
-          flood[2*i+1] = Math.max(flood[2*i+1],depth);
-          overflowing = true;
+    sea.fill(0);flood.fill(0);contact.array.fill(0);
+    for(let i=1;i<flood.length;i+=2) flood[i]=-inlandLimit;
+    let overflowing=false;
+    for(let row=0;row<this.angles.length;row++) {
+      const profile=this.angles[row],{angle,radius,shoreRadius,exposed,barrier}=profile;
+      const rays=this.field.raysAt(angle,radius,exposed,barrier);
+      const start=row*outer.rowLength, first=row*inner.rowLength;
+      let footHead=0;
+      for(const ray of rays) {
+        for(let i=start;i<start+outer.rowLength;i++) {
+          sea[3*i]=Math.max(sea[3*i],seaSurge(ray,outer.distances[i],outer.gains[i],outer.ridges[i]));
+        }
+        footHead=Math.max(footHead,seaSurge(ray,shoreRadius-radius,shoaling(0),0));
+        if(ray.crown===null || !ray.reached) continue;
+        for(let i=first;i<first+inner.rowLength;i++) {
+          const inland=-inner.distances[i];
+          const signed=runoffHead(ray,inland,inner.ridges[i]);
+          if(signed <= flood[2*i+1]) continue;
+          const ground=inner.positions[3*i+1], drop=Math.max(0,inland-this.landscape.wallInnerCrest);
+          const lip=Math.max(0,ray.crown-ground)*Math.exp(-drop*.43);
+          flood[2*i]=lip+Math.max(0,signed);
+          flood[2*i+1]=signed;
+          overflowing ||= signed>.025;
         }
       }
-      const head = sea[row * outer.rowLength * 3];
-      contact.array.fill(head,row*dropsPerRay,(row+1)*dropsPerRay);
+      const wallHead=sea[start*3], wallBase=outer.coastal[start*3+2];
+      for(let n=0;n<dropsPerRay;n++) {
+        const i=(row*2*dropsPerRay+n)*2, j=i+dropsPerRay*2;
+        contact.array[i]=footHead;contact.array[i+1]=footHead;
+        contact.array[j]=wallHead;contact.array[j+1]=Math.max(0,wallHead-wallBase);
+      }
     }
     // The two mesh directions are radius and coast angle. At a constant offshore
     // offset the shore itself curves, so remove its radial derivative to obtain

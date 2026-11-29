@@ -1,7 +1,7 @@
-import {EXPANSION_FRACTION, SECTOR_COUNT} from './city-coast.js';
+import {EXPANSION_FRACTION, SECTOR_COUNT, reclamationSector} from './city-coast.js';
 import {housingCapacity} from './city-parcels.js';
 
-const MAX_WALL_LEVEL = 4;
+export const MAX_WALL_LEVEL = 4;
 const REINFORCE_COST = 1;
 const RESIDENTS_PER_HOUSE = 12;
 const RESCUE_SECONDS = 8;
@@ -11,20 +11,19 @@ const works = {
   expand: {duration:10, engineering:6, civic:6},
 };
 
-// Goods reach the ledger at touchdown / docking. The subsequent stop gives
-// the aircraft or freighter time to unload before its next departure.
+// Each route books its load upon reaching the unloading stand or berth.
 const routes = {
-  air: {cycle:18, travel:13, cargo:4},
-  sea: {cycle:24, travel:19, cargo:6},
+  air: {cycle:18, travel:13, cargo:4, stock:'civic'},
+  plane: {cycle:36, travel:26, cargo:8, stock:'civic'},
+  sea: {cycle:24, travel:19, cargo:6, stock:'engineering'},
 };
+const schedules=Object.values(routes);
+const initialStock={engineering:6,civic:4};
 
 function tripAt(route, time) {
-  const start = Math.floor(time / route.cycle) * route.cycle;
-  return {start, arrival:start + route.travel, nextStart:start + route.cycle};
-}
-
-function cargoDelivered(route, time) {
-  return Math.floor((time + route.cycle - route.travel) / route.cycle) * route.cargo;
+  const cycle = Math.floor(time / route.cycle);
+  const start = cycle * route.cycle, arrival = start + route.travel;
+  return {start, arrival, nextStart:start+route.cycle, delivered:(cycle+Number(time>=arrival))*route.cargo};
 }
 
 export class CityOperations {
@@ -39,9 +38,19 @@ export class CityOperations {
     this.wave = null;
   }
 
-  get engineering() { return 6 + cargoDelivered(routes.sea, this.time) - this.spent.engineering; }
-  get civic() { return 4 + cargoDelivered(routes.air, this.time) - this.spent.civic; }
-  get logistics() { return {air:tripAt(routes.air, this.time), sea:tripAt(routes.sea, this.time)}; }
+  stock(kind) {
+    let balance=initialStock[kind]-this.spent[kind];
+    for (const route of schedules) if (route.stock===kind) balance+=tripAt(route,this.time).delivered;
+    return balance;
+  }
+  get engineering() { return this.stock('engineering'); }
+  get civic() { return this.stock('civic'); }
+  get logistics() { return Object.fromEntries(Object.entries(routes).map(([name, route]) => [name, tripAt(route, this.time)])); }
+  get constructionProgress() {
+    if (!this.construction) return 0;
+    const {kind, end} = this.construction;
+    return 1 - (end - this.time) / works[kind].duration;
+  }
   get fullWalls() { return this.levels.filter(level => level === MAX_WALL_LEVEL).length; }
   get maxHousing() { return housingCapacity(this.expansions); }
   get rescue() { return this.wave?.end > this.time ? this.wave : null; }
@@ -81,7 +90,7 @@ export class CityOperations {
       if (this.wave?.atRisk && this.time <= this.wave.end) this.wave.growth += RESIDENTS_PER_HOUSE;
     } else {
       // The new outer wall replaces just the sector that gained reclaimed land.
-      this.levels[this.expansions % SECTOR_COUNT] = 0;
+      this.levels[reclamationSector(this.expansions)] = 0;
       this.expansions++;
     }
     return kind;
@@ -146,8 +155,9 @@ export class CityOperations {
       reinforceCost:REINFORCE_COST, houseSeconds:works.house.duration, expandSeconds:works.expand.duration,
       expansionPercent:EXPANSION_FRACTION*100, canReinforce:this.canReinforce(selected),
       canBuild:this.canBuild('house'), canExpand:this.canBuild('expand'),
-      construction:this.construction && {kind:this.construction.kind, remaining:this.construction.end - this.time},
-      airETA:Math.max(0, logistics.air.arrival-this.time), seaETA:Math.max(0, logistics.sea.arrival-this.time),
+      construction:this.construction && {kind:this.construction.kind, remaining:this.construction.end - this.time, progress:this.constructionProgress},
+      airETA:Math.max(0, logistics.air.arrival-this.time), planeETA:Math.max(0, logistics.plane.arrival-this.time),
+      seaETA:Math.max(0, logistics.sea.arrival-this.time),
       lastWave:wave && {...wave, delta:wave.growth-wave.lost}, lastOutcome,
     };
   }

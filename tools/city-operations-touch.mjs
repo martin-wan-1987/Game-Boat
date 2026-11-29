@@ -1,7 +1,10 @@
+import {testCityFocusTouch} from './city-focus-touch.mjs';
+import {runwayPoint} from '../src/city-airport.js';
+
 /** Exercise the production city through the loaded Ego page's touch surface.
  * Simulation time is controlled through Game.step; UI actions use CDP touches.
  */
-export async function testCityOperations(page, variants, applySurface) {
+export async function testCityOperations(page, variants, applySurface, onExpansionStart) {
   const checks=[];
   const variant=name=>variants.find(v=>v.name===name);
   const check=(name,pass,evidence)=>{
@@ -49,25 +52,154 @@ export async function testCityOperations(page, variants, applySurface) {
   const step=async seconds=>{await page.evaluate(seconds=>__game.step(seconds),seconds);return state();};
   const numbers=s=>(s.match(/\d+/g)||[]).map(Number);
   const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const deliveries=[
+    {route:'sea',label:'货船',stock:'engineering',load:6},
+    {route:'air',label:'直升机',stock:'civic',load:4},
+    {route:'plane',label:'运输机',stock:'civic',load:8},
+  ];
+  const supplyMatches=s=>{
+    const lines=s.ui.supply.split('·').map(line=>line.trim());
+    return lines.length===deliveries.length&&deliveries.every(({route,label})=>{
+      const line=lines.find(line=>line.startsWith(label));
+      const remaining=Math.max(0,s.routes[route].arrival-s.time);
+      return line?.slice(label.length).trim()===(remaining>0?Math.ceil(remaining)+'秒':'卸货中');
+    });
+  };
+  // No spending takes place between these samples. Count every scheduled
+  // arrival in (before, after], including either aircraft sharing civic stock.
+  const ledgerMatches=(before,after)=>{
+    const expected={engineering:before.engineering,civic:before.civic};
+    for(const {route,stock,load} of deliveries){
+      const {start,arrival,nextStart}=before.routes[route];
+      const completed=t=>Math.floor((t-arrival)/(nextStart-start));
+      expected[stock]+=(completed(after.time)-completed(before.time))*load;
+    }
+    return after.engineering===expected.engineering&&after.civic===expected.civic;
+  };
   const checkHud=(name,s)=>check(name,
-    equal(numbers(s.ui.stock),[s.engineering,s.civic])&&equal(numbers(s.ui.population),[s.population])&&
+    supplyMatches(s)&&equal(numbers(s.ui.stock),[s.engineering,s.civic])&&equal(numbers(s.ui.population),[s.population])&&
     equal(numbers(s.ui.development),[s.housing,s.maxHousing,s.expansions])&&s.ui.outcome===s.lastOutcome&&
     s.ui.expandDisabled===(s.paused||!s.canExpand)&&s.ui.houseDisabled===(s.paused||!s.canBuild)&&s.ui.wallDisabled===(s.paused||!s.canReinforce),s);
+  const sampleWorksite=()=>page.evaluate(()=>{
+    const city=__game.city, land=city.landscape;
+    const area=point=>{
+      const ring=Array.from({length:land.coastSegments},(_,i)=>point(i*2*Math.PI/land.coastSegments));
+      return Math.abs(ring.reduce((twiceArea,a,i)=>{
+        const b=ring[(i+1)%ring.length];
+        return twiceArea+a.x*b.z-b.x*a.z;
+      },0))/2;
+    };
+    const surfaces=['山腰筑堤台地','山脊、海崖与礁岸'].map(name=>{
+      const mesh=land.group.getObjectByName(name);
+      return mesh.morphTargetInfluences?.[0]??0;
+    });
+    const work=city.reclamation;
+    return {defended:area(land.coastPoint),developed:area(a=>land.constructionPoint(a,1)),
+      surfaces,visible:work.group.visible,truck:work.truck.group.position.toArray(),
+      tip:work.truck.bed.rotation.x,sand:work.stream.visible&&work.gravel.visible};
+  });
+  const framedWorksite=()=>page.evaluate(async()=>{
+    const {Raycaster,Vector2,Vector3}=await import('three');
+    const city=__game.city,work=city.reclamation,camera=city.camera;
+    const canvas=__game.renderer.domElement,rect=canvas.getBoundingClientRect();
+    city.scene.updateMatrixWorld(true);
+    const opaque=[];
+    for(const group of [city.landscape.group,city.traffic.group,work.group]){
+      group.traverseVisible(item=>{if(item.isMesh)opaque.push(item);});
+    }
+    const ray=new Raycaster(), point=new Vector3();
+    function inspect(target){
+      const meshes=[];
+      target.traverseVisible(item=>{if(item.isMesh)meshes.push(item);});
+      const box={left:Infinity,right:-Infinity,top:Infinity,bottom:-Infinity};
+      for(const mesh of meshes){
+        const positions=mesh.geometry.attributes.position;
+        for(let i=0;i<positions.count;i++){
+          point.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld).project(camera);
+          if(point.z < -1 || point.z > 1)continue;
+          const x=rect.left+(1+point.x)*rect.width/2, y=rect.top+(1-point.y)*rect.height/2;
+          box.left=Math.min(box.left,x);box.right=Math.max(box.right,x);
+          box.top=Math.min(box.top,y);box.bottom=Math.max(box.bottom,y);
+        }
+      }
+      const width=box.right-box.left,height=box.bottom-box.top;
+      const result={box,boxArea:width*height,world:target.getWorldPosition(point).toArray(),sample:null};
+      // Only a frontmost, unobscured surface on the actual canvas counts.
+      const fractions=[.5,.25,.75,.125,.875,.375,.625];
+      for(const fy of fractions)for(const fx of fractions){
+        const x=box.left+width*fx,y=box.top+height*fy;
+        if(!Number.isFinite(x+y)||!__viewport.contains(x,y)||document.elementFromPoint(x,y)!==canvas)continue;
+        ray.setFromCamera(new Vector2(2*(x-rect.left)/rect.width-1,1-2*(y-rect.top)/rect.height),camera);
+        ray.far=Infinity;
+        const hit=ray.intersectObjects(meshes,false)[0];
+        if(!hit)continue;
+        ray.far=hit.distance+.01;
+        const nearest=ray.intersectObjects(opaque,false)[0];
+        if(nearest&&meshes.includes(nearest.object)){
+          result.sample={x,y,world:nearest.point.toArray()};
+          return result;
+        }
+      }
+      return result;
+    }
+    return {sector:work.site.sector,visible:work.group.visible,focus:city.focus.toArray(),
+      eye:camera.position.toArray(),canvas:[rect.x,rect.y,rect.width,rect.height],
+      truck:inspect(work.truck.group),trestle:inspect(work.trestle)};
+  });
   const nextDelivery=async kind=>{
-    const eta=kind+'ETA',stock=kind==='sea'?'engineering':'civic';
+    const eta=kind+'ETA';
     let before=await state();
     // Start at a departure and witness this particular vehicle leave and return.
     if(before.time!==before.routes[kind].start)before=await step(before.routes[kind].nextStart-before.time);
-    const distanceFromPort=()=>page.evaluate(kind=>{
-      const city=__game.city,air=kind==='air';
-      const station=air?city.landscape.airportPoint():city.landscape.dockPoint();
-      const p=air?city.traffic.heli.body.position:city.traffic.boat.position;
-      return Math.hypot(p.x-station.x,p.z-station.z);
+    const vehiclePosition=()=>page.evaluate(kind=>{
+      const t=__game.city.traffic,vehicle={air:t.heli.body,sea:t.boat,plane:t.plane}[kind];
+      return vehicle.position.toArray();
     },kind);
-    const outbound=await step(before[eta]/2), away=await distanceFromPort();
-    const arrived=await step(outbound[eta]), docked=await distanceFromPort();
-    check('automatic-'+kind+'-delivery',away>1&&docked<.01&&outbound[stock]===before[stock]&&arrived[eta]===0&&arrived[stock]>outbound[stock]&&arrived.ui.supply.includes('卸货中'),{before:before[stock],after:arrived[stock],away,docked,eta:before[eta],supply:arrived.ui.supply});
-    return arrived;
+    const stations=await page.evaluate(()=>{
+      const land=__game.city.landscape;
+      return {air:land.airportPoint(),sea:land.dockPoint(),runway:land.runway};
+    });
+    const {runway}=stations;
+    const station=kind==='plane'?runwayPoint(runway,runway.stand.along,runway.stand.cross):stations[kind];
+    const stand=[station.x,station.y,station.z];
+    const horizontal=(a,b)=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+    const departure=await vehiclePosition();
+    const samples=[before];
+    let taxi, rollout;
+    if(kind==='plane'){
+      samples.push(await step(before[eta]*.2));
+      taxi=await vehiclePosition();
+    }
+    const outbound=await step(before.time+before[eta]/2-samples.at(-1).time), mid=await vehiclePosition();
+    samples.push(outbound);
+    if(kind==='plane'){
+      await tap('cityPause');
+      const frozen=await step(before[eta]);
+      check('in-flight-pause-touch',frozen.paused&&frozen.time===outbound.time&&equal(mid,await vehiclePosition())&&
+        frozen[eta]===outbound[eta]&&frozen.ui.supply===outbound.ui.supply&&ledgerMatches(outbound,frozen),frozen);
+      await tap('cityPause');
+      samples.push(await step(before[eta]*.25));
+      rollout=await vehiclePosition();
+      check('transport-runway-ground-and-air',horizontal(taxi,stand)>1&&horizontal(rollout,stand)>1&&
+        Math.abs(taxi[1]-stand[1])<.01&&Math.abs(rollout[1]-stand[1])<.01&&mid[1]>stand[1]+1,
+        {stand,taxi,mid,rollout});
+    }
+    const approaching=await step(samples.at(-1)[eta]-.125);
+    const arrived=await step(approaching[eta]), parked=await vehiclePosition();
+    samples.push(approaching,arrived);
+    check('automatic-'+kind+'-delivery',horizontal(stand,departure)<.01&&horizontal(departure,mid)>1&&horizontal(stand,parked)<.01&&
+      (kind==='sea'||(mid[1]>parked[1]+1&&Math.abs(parked[1]-stand[1])<.01))&&approaching[eta]>0&&arrived[eta]===0&&
+      samples.every(supplyMatches)&&samples.slice(1).every((s,i)=>ledgerMatches(samples[i],s)),
+      {departure,mid,parked,readouts:samples.map(s=>[s.time,s.engineering,s.civic,s.ui.supply])});
+    if(kind!=='plane')return arrived;
+    const {start,arrival,nextStart}=before.routes.plane;
+    const unloading=await step((nextStart-arrival)/2), standby=await vehiclePosition();
+    const next=await step(nextStart-unloading.time);
+    check('transport-plane-unloads-once-per-flight',arrival-start===26&&nextStart-start===36&&
+      unloading.planeETA===0&&next.planeETA===arrival-start&&equal(parked,standby)&&
+      supplyMatches(unloading)&&supplyMatches(next)&&ledgerMatches(arrived,unloading)&&ledgerMatches(unloading,next),
+      {arrival,unload:unloading.ui.supply,next:next.ui.supply,parked,standby,stock:[arrived.civic,unloading.civic,next.civic]});
+    return next;
   };
   const cameraPoints=()=>page.evaluate(()=>{
     const canvas=__game.renderer.domElement,r=__viewport.rect;
@@ -79,6 +211,7 @@ export async function testCityOperations(page, variants, applySurface) {
 
   await page.cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   await applySurface(page,variant('393x852-portrait'));
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const wasRunning=await page.evaluate(()=>{
     const input={events:[],active:new Map(),controller:new AbortController()};
     window.__cityAuditInput=input;
@@ -135,7 +268,7 @@ export async function testCityOperations(page, variants, applySurface) {
     const rescued=await step(impact.lastWave.end-responding.time+.0001), result=rescued.lastWave;
     check('automatic-rescue-accounting',!rescued.rescuing&&result.number===impact.lastWave.number&&result.saved>0&&result.saved+result.lost===result.atRisk&&rescued.population===impact.population-result.lost&&rescued.ui.outcome.includes('救回'+result.saved+'人'),{before:impact.population,after:rescued.population,wave:result,outcome:rescued.ui.outcome});
     checkHud('rescue-readouts',rescued);
-    await nextDelivery('air');await nextDelivery('sea');
+    await nextDelivery('air');await nextDelivery('sea');await nextDelivery('plane');
 
     await tap('cityWorkTab');let wall=await state();
     for(let i=0;i<wall.sectorCount;i++){
@@ -149,11 +282,58 @@ export async function testCityOperations(page, variants, applySurface) {
     check('full-coast-expansion-gate',wall.fullWalls===wall.sectorCount,wall.ui.gate);
     while(wall.engineering<wall.expandEngineering)wall=await nextDelivery('sea');
     while(wall.civic<wall.expandCivic)wall=await nextDelivery('air');
+    const original=await sampleWorksite();
     await tap('cityWorkTab');await tap('cityExpand');const project=await state();
-    check('expansion-start-touch',project.construction?.kind==='expand'&&project.engineering===wall.engineering-wall.expandEngineering&&project.civic===wall.civic-wall.expandCivic&&project.ui.work.includes('人工岛'),project);
-    const expanded=await step(project.construction.remaining);
-    check('expanded-land-and-new-wall',expanded.expansions===wall.expansions+1&&expanded.fullWalls===expanded.sectorCount-1&&expanded.maxHousing>wall.maxHousing&&expanded.construction===null&&expanded.ui.expandDisabled,expanded);
+    check('expansion-start-touch',project.construction?.kind==='expand'&&project.construction.progress===0&&project.engineering===wall.engineering-wall.expandEngineering&&project.civic===wall.civic-wall.expandCivic&&project.ui.work.includes('人工岛'),project);
+    const view=await framedWorksite();
+    check('expansion-touch-frames-visible-worksite',project.selectedSector===view.sector&&
+      project.camera[2]<wall.camera[2]&&view.visible&&[view.truck,view.trestle].every(target=>target.boxArea>0&&target.sample),
+      {beforeMagnification:wall.camera[2],magnification:project.camera[2],selectedSector:project.selectedSector,...view});
+    await onExpansionStart?.();
+    let progressState=project, previous=original;
+    const parcelArea=original.defended*project.expansionPercent/100;
+    for(const fraction of [.25,.5,.75]){
+      progressState=await step(project.time+project.expandSeconds*fraction-progressState.time);
+      const site=await sampleWorksite();
+      const measured=(site.developed-original.defended)/parcelArea;
+      check('reclamation-progress-'+fraction,Math.abs(progressState.construction.progress-fraction)<1e-6&&
+        Math.abs(measured-fraction)<1e-6&&site.defended===original.defended&&site.visible&&
+        site.surfaces.every((v,i)=>v>previous.surfaces[i]&&v<1)&&
+        progressState.expansions===wall.expansions&&progressState.maxHousing===wall.maxHousing&&
+        progressState.fullWalls===wall.fullWalls&&!progressState.canBuild&&!progressState.canExpand&&
+        progressState.ui.houseDisabled&&progressState.ui.expandDisabled,
+        {site,measured,project:progressState.construction,homes:progressState.maxHousing,walls:progressState.fullWalls});
+      if(fraction===.5){
+        check('reclamation-truck-dumps-fill',site.sand&&Math.abs(site.tip)>Math.abs(previous.tip)&&
+          !equal(site.truck,previous.truck),{earlier:previous,unloading:site});
+        await tap('cityPause');
+        const frozen=await step(project.expandSeconds), pausedSite=await sampleWorksite();
+        check('pause-freezes-reclamation',frozen.paused&&frozen.time===progressState.time&&
+          equal(frozen.construction,progressState.construction)&&equal(pausedSite,site),{site,pausedSite,time:frozen.time});
+        await tap('cityPause');
+      }
+      previous=site;
+    }
+    const expanded=await step(progressState.construction.remaining), completed=await sampleWorksite();
+    check('expanded-land-and-new-wall',expanded.expansions===wall.expansions+1&&expanded.fullWalls===expanded.sectorCount-1&&expanded.maxHousing>wall.maxHousing&&expanded.construction===null&&expanded.ui.expandDisabled&&
+      Math.abs((completed.defended-original.defended)/parcelArea-1)<1e-6&&
+      Math.abs(completed.defended-completed.developed)<1e-6&&!completed.visible,{expanded,original,completed});
     checkHud('expanded-city-readouts',expanded);
+    const [wheelAt]=await cameraPoints();
+    let zoomedOut=expanded;
+    while(zoomedOut.camera[2]<1){
+      await page.cdp('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelAt,deltaX:0,deltaY:240});
+      await page.waitForFunction(previous=>__game.city.magnification>previous,zoomedOut.camera[2],{timeout:6000});
+      zoomedOut=await state();
+    }
+    const overview=await page.evaluate(()=>{
+      const c=__game.city;
+      return {distance:c.focus.distanceTo(c.overviewFocus),focus:c.focus.toArray(),overviewFocus:c.overviewFocus.toArray()};
+    });
+    check('wheel-returns-from-worksite-to-overview',zoomedOut.camera[2]>expanded.camera[2]&&overview.distance<1e-5,
+      {from:expanded.camera[2],to:zoomedOut.camera[2],wheelAt,...overview});
+    const focus=await testCityFocusTouch(page);
+    checks.push(...focus.checks);
 
     const [a,b]=await cameraPoints(), start=await state();
     await dispatch('touchStart',[a]);await dispatch('touchMove',[{x:a.x+20,y:a.y+8}]);await dispatch('touchEnd');
@@ -181,7 +361,16 @@ export async function testCityOperations(page, variants, applySurface) {
     check('new-city-reset',again.running&&again.time===0&&!again.ui.developmentOpen&&['housing','population','expansions','engineering','civic','fullWalls','waveCount'].every(k=>again[k]===entry[k]),again);
     await tap('cityExit');
   } catch(error) {
-    if(checks.at(-1)?.pass!==false)checks.push({name:'city-operations-touch',pass:false,error:String(error)});
+    if(checks.at(-1)?.pass!==false){
+      const evidence=await page.evaluate(()=>({
+        screen:document.querySelector('.screen:not(.hidden)')?.id,
+        visible:!document.hidden,focused:document.hasFocus(),
+        viewport:{width:innerWidth,height:innerHeight},
+        input:__cityAuditInput.events.slice(-16),
+        contacts:[...__cityAuditInput.active.values()],
+      }));
+      checks.push({name:'city-operations-touch',pass:false,error:String(error),stack:error.stack,evidence});
+    }
   } finally {
     if((await active()).length)await dispatch('touchCancel');
     await page.evaluate(wasRunning=>{

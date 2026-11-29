@@ -6,9 +6,10 @@ import {fileURLToPath} from 'node:url';
 import {applySurface,captureCase,measureCandidate,mobileVariants,prepareCandidate,setCandidateState} from './mobile-ui-audit.mjs';
 import {cityStates,cityShotStates,pickCityState} from './city-operations-states.mjs';
 import {testCityOperations} from './city-operations-touch.mjs';
+import {captureCityDetails,detailShotNames} from './city-operations-details.mjs';
 
 const testDirectory=fileURLToPath(new URL('./',import.meta.url));
-const testFiles=['mobile-ui-audit.mjs','city-operations-states.mjs','city-operations-touch.mjs','city-operations-mobile.mjs'];
+const testFiles=['mobile-ui-audit.mjs','city-operations-states.mjs','city-operations-touch.mjs','city-focus-touch.mjs','city-operations-details.mjs','city-operations-mobile.mjs'];
 const digest=data=>createHash('sha256').update(data).digest('hex');
 const pretty=value=>JSON.stringify(value,null,2)+'\n';
 
@@ -52,13 +53,13 @@ function shotsFor(variant,i){
     shots.push({ship:'city',state:states[Math.floor(i/3)%states.length]});
   }
   const exceptional={
-    '320x568-portrait':[cityShotStates.housing,cityShotStates.operations],
+    '320x568-portrait':[cityShotStates.housing,cityShotStates.operations,cityShotStates.transport,cityShotStates.allCargo],
     '568x320-landscape-left':[cityShotStates.housing],
     '852x393-landscape-right':[cityShotStates.overview],
-    'synthetic-island-left':[cityShotStates.operations,cityShotStates.housing],
+    'synthetic-island-left':[cityShotStates.operations,cityShotStates.housing,cityShotStates.transport],
     'synthetic-island-right':[cityShotStates.expansion,cityShotStates.paused],
     'synthetic-android-hole':[cityShotStates.housing,cityShotStates.overview],
-    '673x841-portrait':[cityShotStates.expansion],
+    '673x841-portrait':[cityShotStates.expansion,cityShotStates.earthworks],
   };
   for(const state of exceptional[variant.name]??[])if(!shots.some(s=>s.state===state))shots.push({ship:'city',state});
   if(variant.name==='320x568-portrait')shots.push({ship:'carrier',state:'mode'});
@@ -97,7 +98,16 @@ export async function auditCityMobile(task,{pageLabel='p1',candidateRoot,url,out
     return {ships,registered:Object.keys(__game.vessels)};
   });
   if(!fleet.ships.length||JSON.stringify([...fleet.ships].sort())!==JSON.stringify([...fleet.registered].sort()))throw Error('The hangar and running fleet disagree');
-  const touch=await testCityOperations(page,mobileVariants,applySurface);
+  const shots=[],failures=[],sceneFrames={};
+  const openingEntry={ship:'city',state:'clicked-worksite'};
+  const openingViewport=mobileVariants.findIndex(v=>v.name==='393x852-portrait');
+  const touch=await testCityOperations(page,mobileVariants,applySurface,async()=>{
+    // Preserve the player's first view after the real expansion tap. captureCase
+    // holds the rendered frame; the remaining touch flow resumes its session.
+    const active=await page.evaluate(()=>__game.running);
+    try { await capture(openingViewport,openingEntry); }
+    finally { await page.evaluate(running=>{__game.running=running;},active); }
+  });
   await writeFile(path.join(output,'touch.json'),pretty(touch));
   // Freeze simulation time while preserving the renderer's normal foreground
   // loop. A pending resize may replace the drawing buffer before composition.
@@ -105,7 +115,6 @@ export async function auditCityMobile(task,{pageLabel='p1',candidateRoot,url,out
   const shared=sharedCases(fleet.ships);
   const cases=[...shared,...cityStates.map(state=>({ship:'city',state}))];
   const requested=mobileVariants.map(shotsFor);
-  const shots=[],failures=[],sceneFrames={};
   const jsonl=path.join(output,'geometry.jsonl');await writeFile(jsonl,'');
   let count=0;
   function record(variant,c){
@@ -156,6 +165,26 @@ export async function auditCityMobile(task,{pageLabel='p1',candidateRoot,url,out
     const key=mobileVariants[i].name+'-'+e.ship+'-'+e.state;
     return [key+'.png',key+'-debug.png'];
   }));
+  const openingName=mobileVariants[openingViewport].name+'-'+openingEntry.ship+'-'+openingEntry.state;
+  expectedShots.push(openingName+'.png',openingName+'-debug.png');
+  const detailIndex=mobileVariants.findIndex(v=>v.name==='852x393-landscape-right');
+  await applySurface(page,mobileVariants[detailIndex]);
+  const clockRunning=await page.evaluate(()=>{const c=__game.clock,active=c.running;c.stop();return active;});
+  let details;
+  const detailEntry=name=>({ship:'city',state:'detail-'+name});
+  try {
+    details=await captureCityDetails(page,{
+      output,
+      capture:name=>capture(detailIndex,detailEntry(name)),
+    });
+  } finally {
+    if(clockRunning)await page.evaluate(()=>__game.clock.start());
+  }
+  await writeFile(path.join(output,'details.json'),pretty(details));
+  for(const name of detailShotNames){
+    const key=mobileVariants[detailIndex].name+'-city-'+detailEntry(name).state;
+    expectedShots.push(key+'.png',key+'-debug.png');
+  }
   const exceptions=(await page.events()).filter(e=>e.method==='Runtime.exceptionThrown'||e.method==='Log.entryAdded'&&e.params?.entry?.level==='error');
   const errors=await page.evaluate(()=>__layoutErrors);
   const after=await identifyCandidate(candidateRoot,url);

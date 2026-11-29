@@ -161,14 +161,14 @@ export class Screens {
       const node=$(id);
       if(node.textContent!==value)node.textContent=value;
     };
-    const eta=(seconds,arrival)=>seconds>0?` ${Math.ceil(seconds)} 秒${arrival}`:'卸货中';
+    const eta=seconds=>seconds>0?` ${Math.ceil(seconds)}秒`:'卸货中';
     label('cityPopulation',`居民 ${status.population} 人`);
     label('cityForecast',paused?'守城已暂停':`第 ${status.waveCount+1} 波 · ${Math.ceil(status.secondsToImpact)} 秒抵岸`);
-    label('cityBearing',`${status.direction}侧 ${status.incomingHeight.toFixed(1)} 米 → ${status.targetSector+1} 号堤`);
+    label('cityBearing',`${status.direction}侧浪峰海拔 ${status.incomingHeight.toFixed(1)} 米 → ${status.targetSector+1} 号堤`);
     label('cityOutcome',status.lastOutcome);
-    label('cityStatus',`${status.selectedSector+1} 号堤 · 高 ${status.wallHeight.toFixed(1)} 米 · ${status.level}/${status.maxLevel} 级`);
+    label('cityStatus',`${status.selectedSector+1} 号堤 · 堤顶海拔 ${status.wallCrown.toFixed(1)} 米 · ${status.level}/${status.maxLevel} 级`);
     label('cityStock',`工程物资 ${status.engineering} · 运营物资 ${status.civic}`);
-    label('citySupply',`货船${eta(status.seaETA,'返港')} · 航班${eta(status.airETA,'着陆')}`);
+    label('citySupply',`货船${eta(status.seaETA)} · 直升机${eta(status.airETA)} · 运输机${eta(status.planeETA)}`);
     label('cityDevelopment',`新建住宅 ${status.housing}/${status.maxHousing} 栋 · 已填海 ${status.expansions} 块`);
     label('cityLandGate',`满级海堤 ${status.fullWalls}/${status.sectorCount} · 升满可扩初始面积的 ${status.expansionPercent}%`);
     const project=status.construction;

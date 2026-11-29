@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {SECTOR_COUNT} from './city-coast.js';
 import {RESPONSE_BAY, TRAFFIC_LANE, responseAngle} from './city-parcels.js';
+import {createCommuterPlane, updateCommuterPlane} from './city-airport.js';
 
 const TAU = Math.PI * 2;
 const trafficOrder = ['sedan','van','sedan','sedan','van','sedan','sedan','van'];
@@ -201,7 +202,8 @@ export class CityTraffic {
     const hull = this.boat.geometry.boundingBox;
     const halfLength = Math.max(-hull.min.z,hull.max.z), halfBeam = Math.max(-hull.min.x,hull.max.x);
     this.turnClearance = Math.hypot(halfLength,halfBeam) - halfBeam;
-    this.group.add(this.heli.body, this.boat);
+    this.plane = createCommuterPlane(paintedModel, bodyPaint);
+    this.group.add(this.heli.body, this.boat, this.plane);
     this.cars = [
       ['sedan', '市区轿车', 0xc28b52],
       ['van', '城市客货车', 0x72939a],
@@ -222,8 +224,9 @@ export class CityTraffic {
     });
   }
 
-  update(time, {air, sea}, rescue) {
+  update(time, {air, sea, plane}, rescue) {
     const land = this.landscape;
+    updateCommuterPlane(this.plane, land.runway, time, plane);
     const flight = clamp((time-air.start)/(air.arrival-air.start), 0, 1);
     const lift = smoothstep(flight, 0, .19) * (1-smoothstep(flight, .80, 1));
     // Fly to sea over a fixed seam between reclamation sectors so completing a

@@ -39,6 +39,10 @@ export class Input {
     return this.cityHud.hidden ? this.interactive : this.enabled && this.cityPause.getAttribute('aria-pressed')!=='true';
   }
   listen(target,type,callback,options={}){target.addEventListener(type,callback,{...options,signal:this._events.signal});}
+  zoomAt(delta,x,y) {
+    const bounds=this.dom.getBoundingClientRect();
+    this.hooks.onZoom?.(delta,{x:2*(x-bounds.left)/bounds.width-1,y:1-2*(y-bounds.top)/bounds.height});
+  }
   release(){
     this.presses.clear();this.contacts.clear();this.rudderTarget=0;this.rudder=0;
     document.querySelectorAll('[data-hold-key].pressed').forEach(el=>el.classList.remove('pressed'));
@@ -105,11 +109,11 @@ export class Input {
       this.contacts.set(e.pointerId,{x:e.clientX,y:e.clientY});
       const after=gesture(this.contacts);
       this.hooks.onOrbit?.(after.x-before.x,after.y-before.y);
-      if(before.span>0&&after.span>0)this.hooks.onZoom?.(Math.log(before.span/after.span)/Math.log(1.0016));
+      if(before.span>0&&after.span>0)this.zoomAt(Math.log(before.span/after.span)/Math.log(1.0016),after.x,after.y);
       e.preventDefault();
     });
     for(const type of ['pointerup','pointercancel','lostpointercapture'])this.listen(this.dom,type,e=>this.contacts.delete(e.pointerId));
-    this.listen(this.dom,'wheel',e=>{if(this.viewInteractive&&viewport.contains(e.clientX,e.clientY))this.hooks.onZoom?.(e.deltaY);},{passive:true});
+    this.listen(this.dom,'wheel',e=>{if(this.viewInteractive&&viewport.contains(e.clientX,e.clientY))this.zoomAt(e.deltaY,e.clientX,e.clientY);},{passive:true});
     this.listen(this.dom,'contextmenu',e=>e.preventDefault());
     for(const el of document.querySelectorAll('[data-hold-key]')){
       el.style.touchAction='none';

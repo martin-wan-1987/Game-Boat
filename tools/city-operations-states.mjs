@@ -135,6 +135,14 @@ export function pickCityState(state) {
       prepareExpansion();
       startWork('expand');
     }},
+    'city-expansion-midpoint': {shot: 'earthworks', run() {
+      prepareExpansion();
+      startWork('expand');
+      const work = status().construction;
+      step(work.remaining / 2);
+      expect(Math.abs(status().construction.progress - .5) < 1e-8 &&
+        !status().canExpand && !status().canBuild, 'active construction not at midpoint');
+    }},
     'city-expansion-complete': {run() {
       prepareExpansion();
       const before = status();
@@ -161,9 +169,16 @@ export function pickCityState(state) {
         after.lastWave.lost >= 10 && after.population === population + after.lastWave.delta,
         'multi-digit rescue and population change did not settle');
     }},
-    'city-deliveries-unloading': {run() {
-      waitFor(s => s.airETA === 0 && s.seaETA === 0,
-        s => Math.min(...[s.airETA, s.seaETA].filter(seconds => seconds > 0)), 'no shared unloading window');
+    'city-transport-unloading': {shot: 'transport', run() {
+      const {plane} = city.operations.logistics;
+      step(plane.arrival - city.time);
+      expect(status().planeETA === 0 && status().airETA > 0 && status().seaETA > 0,
+        'transport unloading did not appear beside the other route countdowns');
+    }},
+    'city-deliveries-unloading': {shot: 'allCargo', run() {
+      const etas = s => [s.airETA, s.planeETA, s.seaETA];
+      waitFor(s => etas(s).every(seconds => seconds === 0),
+        s => Math.min(...etas(s).filter(seconds => seconds > 0)), 'no shared unloading window');
     }},
     'city-paused-development': {shot: 'paused', run() {
       development();

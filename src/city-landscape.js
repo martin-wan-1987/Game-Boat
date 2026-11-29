@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 
-import {cityCoast, CITY_SCALE, SECTOR_COUNT, STEPS_PER_SECTOR, oldRadius as radius} from './city-coast.js';
+import {cityCoast, reclamationSector, RECLAMATION_SECTORS, PORT_HALF_CHANNEL, CITY_SCALE, SECTOR_COUNT, STEPS_PER_SECTOR, oldRadius as radius} from './city-coast.js';
 import {housingPlots, accessAngle, QUAY_ANGLES, PORT_ANGLE, TRAFFIC_ROAD, RESPONSE_BAY, roadPlan, responseLanes, streetClearance, frontageFits, HOUSING_RADIUS} from './city-parcels.js';
 import {buildAirport, buildHousing, buildPort} from './city-facilities.js';
 
-export {SECTOR_COUNT};
-export const wallHeight = level => 8 + 2.5 * level;
+import {TERRACE_Y, TOWN_RELIEF, wallHeight, wallCrown} from './city-mountain.js';
+import {MAX_WALL_LEVEL} from './city-operations.js';
+import {createMassif} from './city-massif.js';
+import {makeCliffTransfer} from './city-cliff-port.js';
+import {RUNWAY, createRunway} from './city-airport.js';
+
+export {SECTOR_COUNT,wallHeight};
 const wallInnerCrest = 3.85;
 const TAU = Math.PI * 2;
 const sectorArc = TAU / SECTOR_COUNT;
@@ -28,8 +33,9 @@ function ground(angle, r) {
   while (i < hill.length - 1 && r > hill[i][0]) i++;
   const [r0, y0] = hill[i-1], [r1, y1] = hill[i];
   const t = (r - r0) / (r1 - r0);
-  return THREE.MathUtils.lerp(y0, y1, t) + Math.min(1, r * 4) * (
+  const original = THREE.MathUtils.lerp(y0, y1, t) + Math.min(1, r * 4) * (
     1.1 * Math.cos(angle * 3 - .9 + r * 2) + .85 * Math.sin(angle * 5 + r * 3));
+  return TERRACE_Y/CITY_SCALE + original*TOWN_RELIEF*(1-THREE.MathUtils.smoothstep(r,.915,.998));
 }
 
 function polar(angle, fraction, elevation = 0) {
@@ -131,7 +137,7 @@ function roads(faces) {
 function wallGeometry(index,level,selected,coast) {
   const coastal=(angle,offset,y)=>{
     const p=radial(angle,coast.radius(angle)+offset);
-    return [p.x,y,p.z];
+    return [p.x,TERRACE_Y+y,p.z];
   };
   const faces = new Faces(), h = wallHeight(level), start = index * sectorArc;
   const profile = [[3.4,-4],[3.4,1.1],[2.4,1.75],[.45,h-1.15],[.98,h-.65],
@@ -269,6 +275,12 @@ function serviceQuay(place) {
       place('box',side*7.5,4.55,6,2.6,1.8,1.7,0x966746);
       place('box',side*7.8,5.75,6,1.7,.62,1.2,0xb58c5c);
     }
+    // The shore sheds stand on a piled landing above the irregular rock toe.
+    place('box',0,6.75,-8.4,18,.7,6.8,0x8f8d7f);
+    for(const u of [-8,0,8]) for(const v of [-11,-5.8])
+      place('oct',u,-.9,v,.9,15.2,.9,0x706e61);
+    for(let i=0;i<12;i++)
+      place('box',0,3.64+i*.29,4.45-i*.84,2.7,.36,1.02,0xb5a68b);
     for(const u of [-4.7,4.7]) place('box',u,9.5,-8.4,7,4.8,5.3,0xa5a695);
     place('roof',-4.7,12.6,-8.4,7.7,1.8,5.9,0x677d79);
     place('roof',4.7,12.6,-8.4,7.7,1.8,5.9,0x8b6a50);
@@ -445,45 +457,28 @@ function beacon(detail) {
   add('oct',27.1,.26,1.35,.26,0xe7d7b2);
 }
 
-// The original streets and buildings stay in their design coordinates. The
-// foreshore and reclaimed surface use the same radial cross-section as queries.
-const harborDeck = 5.5;
-function coastalGround(angle,r,coast) {
-  const base = baseCoast.radius(angle), rim = coast.radius(angle);
-  const original = distance=>ground(angle,distance/base)*CITY_SCALE;
-  if (r <= base) return original(r);
-  const fillHeight = distance=>THREE.MathUtils.lerp(original(base),harborDeck,
-    THREE.MathUtils.smoothstep(distance-base,0,6));
-  if(r<=rim) return fillHeight(r);
-  const outside=r-rim;
-  return original(base+outside)+(fillHeight(rim)-original(base))*Math.max(0,1-outside/(.048*base));
-}
-
-function foreshoreGeometry(coast) {
+// Fill grows out from the inhabited ledge. Both sides of its outer edge meet
+// the mountain at the same elevation. A zero-width band keeps its topology.
+function ledgeGeometry(coast) {
   const faces=new Faces();
-  function point(angle,r,up=0) {
+  const cross=angle=>{
+    const base=baseCoast.radius(angle), rim=coast.radius(angle);
+    return [base*.998,base,Math.max(base,rim-8.8),Math.max(base,rim-5),rim];
+  };
+  const point=(angle,r)=>{
     const p=radial(angle,r);
-    return [p.x,coastalGround(angle,r,coast)+up,p.z];
+    return [p.x,TERRACE_Y,p.z];
+  };
+  const palette=[0x8e9479,0xa49e7d,0xbfb9a3,0x949983];
+  for(let i=0;i<slices;i++){
+    const a=i*TAU/slices,b=(i+1)*TAU/slices,inner=cross(a),outer=cross(b);
+    for(let j=1;j<inner.length;j++)
+      faces.quad(point(a,inner[j-1]),point(a,inner[j]),point(b,outer[j]),point(b,outer[j-1]),palette[j-1]);
   }
-  function cross(a) {
-    const b=baseCoast.radius(a), c=coast.radius(a), width=c-b;
-    return [b*.998,b,b+Math.min(width,6),c,c+b*.018,c+b*.048,c+b*.10];
-  }
-  const palette=[0x82816b,0x9b9980,0x9d9e7c,0x77796a,0x686a60,0x545b59];
-  for(let i=0;i<slices;i++) {
-    const a=i*TAU/slices,b=(i+1)*TAU/slices,r0=cross(a),r1=cross(b);
-    for(let j=1;j<r0.length;j++) {
-      if(r0[j]===r0[j-1] && r1[j]===r1[j-1]) continue;
-      faces.quad(point(a,r0[j-1]),point(a,r0[j]),point(b,r1[j]),point(b,r1[j-1]),palette[j-1]);
-    }
-    // A concrete maintenance path follows the inner edge of the reclaimed quay.
-    const strip=(t,offset)=>Math.max(baseCoast.radius(t),coast.radius(t)-offset);
-    if(Math.max(r0[3]-r0[1],r1[3]-r1[1])>5) {
-      faces.quad(point(a,strip(a,8.8),.09),point(a,strip(a,5),.09),
-        point(b,strip(b,5),.09),point(b,strip(b,8.8),.09),0xc0bba2);
-    }
-  }
-  return faces.geometry();
+  const geometry=faces.geometry();
+  const normals=geometry.attributes.normal;
+  for(let i=0;i<normals.count;i++) normals.setXYZ(i,0,1,0);
+  return geometry;
 }
 
 function cityPoint(angle,fraction,up=0) {
@@ -526,20 +521,24 @@ export function createCityLandscape() {
   const land=new THREE.Mesh(terrain.geometry(),surface);land.name='海岛岩层、梯地与街道';
   land.castShadow=land.receiveShadow=true;oldTown.add(land);
   const logistics=details(group,finishes);
-  const originalGround=(x,z)=>coastalGround(Math.atan2(x,z),Math.hypot(x,z),baseCoast);
+  const originalGround=(x,z)=>ground(Math.atan2(x,z),Math.hypot(x,z)/baseCoast.radius(Math.atan2(x,z)))*CITY_SCALE;
   airfield.y=foundation(logistics,airfield,21.65,21.45,originalGround)+1.34;
   buildAirport(localBuilder(logistics,airfield.x,airfield.y,airfield.z,airfield.heading));
   logistics.finish();
 
+  const mountain=createMassif(baseCoast);
   let coast=baseCoast, expansions=0;
-  const foreshore=new THREE.Mesh(foreshoreGeometry(coast),surface);foreshore.name='城外岸台与填海区';
-  foreshore.castShadow=foreshore.receiveShadow=true;group.add(foreshore);
+  const ledge=new THREE.Mesh(ledgeGeometry(coast),surface);ledge.name='山腰筑堤台地';
+  const slopes=new THREE.Mesh(mountain.terrain(coast),mountain.material());slopes.name='山脊、海崖与礁岸';
+  ledge.castShadow=ledge.receiveShadow=slopes.castShadow=slopes.receiveShadow=true;
+  const forest=mountain.forest(coast);
+  group.add(ledge,slopes,forest,createRunway());
   function makeQuay(angle,offset,build) {
     const model=new THREE.Group(), batch=details(model,finishes);
     build(localBuilder(batch,0,0,0,0));batch.finish();
     group.add(model);model.rotation.y=angle;
     const move=()=>{
-      const p=radial(angle,coast.radius(angle)+offset);
+      const p=radial(angle,mountain.shoreRadius(angle,coast)+offset);
       model.position.set(p.x,0,p.z);
     };
     move();return {model,move};
@@ -568,15 +567,90 @@ export function createCityLandscape() {
     if(previous>=0) redraw(previous);
     if(selected>=0) redraw(selected);
   }
+  // The surface morphs between two grades with matching vertices. The simulation
+  // keeps using its finished defense line until construction publishes the next stage.
+  let works=null;
+  function beginWorks() {
+    const next=cityCoast(expansions+1), bearing=(reclamationSector(expansions)+.5)*sectorArc;
+    const start=coast.radius(bearing), range=next.radius(bearing)-start;
+    const parts=[[ledge,ledgeGeometry(next)],[slopes,mountain.terrain(next)]].map(([mesh,finish])=>{
+      const original=mesh.geometry, blend=original.clone();
+      for(const key of ['position','normal','color']) {
+        if(finish.hasAttribute(key)) blend.morphAttributes[key]=[finish.getAttribute(key)];
+      }
+      blend.computeBoundingSphere();
+      mesh.geometry=blend;mesh.updateMorphTargets();
+      return {mesh,original,finish};
+    });
+    works={next,bearing,start,range,parts,current:coast,t:0};
+    forest.clearEarthworks(next);
+  }
+  function endWorks(commit) {
+    for(const {mesh,original,finish} of works.parts) {
+      mesh.geometry.dispose();
+      mesh.geometry=commit?finish:original;
+      (commit?original:finish).dispose();
+      mesh.updateMorphTargets();
+    }
+    if(!commit) forest.clearEarthworks(coast);
+    works=null;
+  }
+  function setConstructionProgress(fraction) {
+    if(fraction<=0) {
+      if(works) endWorks(false);
+      return;
+    }
+    if(!works) beginWorks();
+    works.current=cityCoast(expansions+fraction);
+    works.t=(works.current.radius(works.bearing)-works.start)/works.range;
+    for(const {mesh} of works.parts) mesh.morphTargetInfluences[0]=works.t;
+  }
   function groundHeight(x,z) {
-    return coastalGround(Math.atan2(x,z),Math.hypot(x,z),coast);
+    const a=Math.atan2(x,z),r=Math.hypot(x,z),base=baseCoast.radius(a);
+    if(r<=base) return ground(a,r/base)*CITY_SCALE;
+    return mountain.elevation(a,r,coast,works?.next ?? coast,works?.t ?? 0);
   }
-  function setExpansion(count) {
+  function constructionPoint(a,fraction) {
+    const from=coast.radius(a),to=(works?.current ?? coast).radius(a),p=radial(a,THREE.MathUtils.lerp(from,to,fraction));
+    return {...p,y:groundHeight(p.x,p.z)};
+  }
+  function setExpansion(count,nextLevels=levels) {
+    const useFinished=works && count===expansions+1;
+    const next=useFinished?works.next:cityCoast(count);
+    if(works) endWorks(useFinished);
     if(count===expansions) return;
-    coast=cityCoast(count);expansions=count;
-    foreshore.geometry.dispose();foreshore.geometry=foreshoreGeometry(coast);
-    walls.forEach((_,i)=>redraw(i));quays.forEach(q=>q.move());
+    const previous=coast;
+    coast=next;expansions=count;
+    if(!useFinished){
+      ledge.geometry.dispose();ledge.geometry=ledgeGeometry(coast);
+      slopes.geometry.dispose();slopes.geometry=mountain.terrain(coast);
+    }
+    if(!useFinished) forest.clearEarthworks(coast);
+    walls.forEach((_,i)=>{
+      // Within a sector every vertex is driven by the same radial gain.
+      const mid=(i+.5)*sectorArc;
+      if(previous.radius(mid)===coast.radius(mid) && levels[i]===nextLevels[i]) return;
+      levels[i]=nextLevels[i];
+      redraw(i);
+    });
+    quays.forEach(q=>q.move());
+    viewBounds=measureView();
   }
+  const dockPoint=()=>({x:port.model.position.x,y:0,z:port.model.position.z,heading:PORT_ANGLE});
+  const wallPoint=coast.point(PORT_ANGLE), entrance=radial(PORT_ANGLE,coast.radius(PORT_ANGLE)-15);
+  const transfer=makeCliffTransfer({dock:dockPoint(),wallPoint,wallTop:wallCrown(MAX_WALL_LEVEL)+1.4,
+    upper:{...entrance,y:groundHeight(entrance.x,entrance.z)},groundHeight});
+  group.add(transfer);
+  function measureView(){
+    const g=slopes.geometry;g.computeBoundingBox();
+    const bounds=g.boundingBox.clone(),p=new THREE.Vector3();
+    bounds.expandByPoint(p.set(port.model.position.x,20,port.model.position.z));
+    const center=bounds.getCenter(new THREE.Vector3()),positions=g.getAttribute('position');
+    let r=center.distanceTo(port.model.position);
+    for(let i=0;i<positions.count;i++) r=Math.max(r,center.distanceTo(p.fromBufferAttribute(positions,i)));
+    return {center,radius:r+15,surfacePositions:positions};
+  }
+  let viewBounds=measureView();
   const homes=new THREE.Group();homes.name='新建住宅';group.add(homes);
   let housing=0;
   function setHousing(count) {
@@ -592,7 +666,10 @@ export function createCityLandscape() {
     batch.finish();housing=count;
   }
   return {group,wallInnerCrest,coastSegments:slices,getLevel:index=>levels[index],setLevel,setSelected,setExpansion,setHousing,groundHeight,
-    coastPoint:angle=>coast.point(angle),get outerRadius(){return coast.outerRadius;},
-    roadPoint,airportPoint:()=>({...airfield}),
-    dockPoint:()=>({x:port.model.position.x,y:0,z:port.model.position.z,heading:PORT_ANGLE})};
+    coastPoint:angle=>coast.point(angle),get outerRadius(){return coast.outerRadius;},wallCrestY:sector=>wallCrown(levels[sector]),
+    shorePoint:a=>radial(a,mountain.shoreRadius(a,coast)),get viewBounds(){return viewBounds;},
+    exposed:a=>RECLAMATION_SECTORS.includes(Math.floor(THREE.MathUtils.euclideanModulo(a,TAU)/sectorArc))
+      && Math.acos(Math.cos(a-PORT_ANGLE))>PORT_HALF_CHANNEL && mountain.exposed(a),
+    approachRidge:a=>mountain.peakAlong(a,coast),roadPoint,airportPoint:()=>({...airfield}),runway:RUNWAY,dockPoint,
+    setConstructionProgress,constructionPoint,update:time=>transfer.setTime(time)};
 }

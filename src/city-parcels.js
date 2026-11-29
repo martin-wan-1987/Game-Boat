@@ -1,4 +1,4 @@
-import {cityCoast, oldRadius, CITY_SCALE, PORT_ANGLE, SECTOR_COUNT, STEPS_PER_SECTOR} from './city-coast.js';
+import {cityCoast, reclamationSector, oldRadius, CITY_SCALE, PORT_ANGLE, SECTOR_COUNT, STEPS_PER_SECTOR} from './city-coast.js';
 export {PORT_ANGLE};
 
 const TAU = 2 * Math.PI, sectorAngle = TAU / SECTOR_COUNT;
@@ -124,7 +124,7 @@ const oldShore = ringVertices(initial);
 // room for every roof, independently of its neighbours' construction order.
 const occupied = new Set();
 function reclaimedLots(stage) {
-  const sector = (stage-1) % SECTOR_COUNT, current = cityCoast(stage);
+  const sector = reclamationSector(stage-1), current = cityCoast(stage);
   const shore = ringVertices(current), mid = (sector+.5)*sectorAngle;
   const targetR = (current.radius(mid) + cityCoast(stage-1).radius(mid))*.5;
   const centerX = Math.round(targetR*Math.sin(mid)/grid), centerZ = Math.round(targetR*Math.cos(mid)/grid);

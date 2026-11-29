@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {CityOperations} from '../src/city-operations.js';
-import {wallHeight} from '../src/city-landscape.js';
+import {TERRACE_Y,wallCrown} from '../src/city-mountain.js';
 
 function simulation() {
   const city = new CityOperations();
@@ -10,7 +10,8 @@ function simulation() {
     landfall(at, levels) {
       assert.equal(at, nextTime);
       nextTime += 14;
-      return {sector:0, height:14, excess:Math.max(0,14-wallHeight(levels[0]))};
+      const height=TERRACE_Y+14;
+      return {sector:0,height,excess:Math.max(0,height-wallCrown(levels[0]))};
     },
   };
   const changes = [];
@@ -43,6 +44,17 @@ advance(1);
 assert.equal(city.engineering,12);
 assert.deepEqual(changes,[['house',5],['house',18]]);
 
+const flights = simulation();
+const firstArrival = flights.city.logistics.plane.arrival;
+flights.advance(firstArrival - .01);
+const beforePlane = flights.city.civic;
+assert.ok(flights.city.status(0).planeETA > 0);
+flights.advance(firstArrival - flights.city.time);
+assert.equal(flights.city.civic - beforePlane,8);
+assert.equal(flights.city.status(0).planeETA,0);
+flights.advance(0);
+assert.equal(flights.city.civic - beforePlane,8);
+
 const once = simulation(), sliced = simulation();
 once.advance(133);
 for (let i=0; i<532; i++) sliced.advance(.25);
@@ -57,7 +69,10 @@ assert.ok(state.build('expand'));
 const paid = [state.engineering,state.civic];
 assert.equal(state.build('expand'),false);
 assert.deepEqual([state.engineering,state.civic],paid);
-once.advance(9.99);
+assert.equal(state.status(0).construction.progress,0);
+once.advance(5);
+assert.equal(state.status(0).construction.progress,.5);
+once.advance(4.99);
 assert.equal(state.expansions,0);
 once.advance(149-state.time);
 assert.equal(state.expansions,1);
