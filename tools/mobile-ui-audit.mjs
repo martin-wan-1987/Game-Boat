@@ -33,7 +33,7 @@ const auditLimitations=['No physical iOS/Android device or official simulator is
 function applyMetrics(page,{width,height,screenOrientation}) {
   return page.cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:true,screenOrientation});
 }
-async function applySurface(page, variant) {
+export async function applySurface(page, variant) {
   await applyMetrics(page,variant);
   await page.evaluate(v=>{
     if(v.insets)window.__viewport.setSource(()=>({left:0,top:0,width:innerWidth,height:innerHeight,insets:v.insets,occlusions:v.holes,source:v.source}));
@@ -111,7 +111,7 @@ export function measureCandidate() {
   }
   // Real text line boxes, including dynamic labels, numbers and all existing
   // screen copy. Text in scrolling dialogs must be reachable as well.
-  const textSelector='#cityHud p,#cityHud h1,#cityHud h2,#cityHud h3,#cityHud dt,#cityHud dd,#cityForecast,#cityStatus,#inst .row .k,#inst .row .v,#shipStatusLabel,#alert .a1,#alert .a2,#dmg .hlbl,#dmgState,#help .kk span,#help .note,#help h3,#anchorStatus,#thrPct,#thrOrder,.touch-note,.screen:not(.hidden) .title,.screen:not(.hidden) .sub,.screen:not(.hidden) h1,.screen:not(.hidden) h2,.screen:not(.hidden) h3,.screen:not(.hidden) p,.screen:not(.hidden) .stat,.screen:not(.hidden) .tag,.screen:not(.hidden) .tip,.screen:not(.hidden) .barmeta span,.screen:not(.hidden) .rgrid .k,.screen:not(.hidden) .rgrid .v,.screen:not(.hidden) .rbig,#pause.on h2,#combatStatus .hp-row,#combatMapPanel .combat-readout,#weaponsPanel .combat-readout,button,.btn';
+  const textSelector='#cityHud p,#cityHud h1,#cityHud h2,#cityHud h3,#cityHud dt,#cityHud dd,#cityHud strong,#cityHud output,#cityHud button span,#cityHud button small,#inst .row .k,#inst .row .v,#shipStatusLabel,#alert .a1,#alert .a2,#dmg .hlbl,#dmgState,#help .kk span,#help .note,#help h3,#anchorStatus,#thrPct,#thrOrder,.touch-note,.screen:not(.hidden) .title,.screen:not(.hidden) .sub,.screen:not(.hidden) h1,.screen:not(.hidden) h2,.screen:not(.hidden) h3,.screen:not(.hidden) p,.screen:not(.hidden) .stat,.screen:not(.hidden) .tag,.screen:not(.hidden) .tip,.screen:not(.hidden) .barmeta span,.screen:not(.hidden) .rgrid .k,.screen:not(.hidden) .rgrid .v,.screen:not(.hidden) .rbig,#pause.on h2,#combatStatus .hp-row,#combatMapPanel .combat-readout,#weaponsPanel .combat-readout,button,.btn';
   const initialText=[];
   for(const el of document.querySelectorAll(textSelector)){
     if(!visible(el)||!el.textContent.trim())continue;
@@ -208,7 +208,7 @@ export function setCandidateState({state,ship}){
     for(const el of document.querySelectorAll('.wrap,#loading .inner,#help .box,#helmPanel,#controls,#port')){el.scrollTop=0;el.scrollLeft=0;}
 }
 async function chooseState(page,state,ship){await page.evaluate(setCandidateState,{state,ship});}
-async function captureCase(page,output,name,shots){
+export async function captureCase(page,output,name,shots){
   await page.evaluate(()=>{
     const g=__game;
     // Capture a single simulation instant. The random wave forecast must
@@ -658,7 +658,7 @@ async function touchAudit(page,tiers,ships,output){
   const browserEvents=await page.evaluate(()=>{__auditTouchController.abort();return __auditTouchEvents.events;});
   return {checks,taps,actions,browserEvents,passed:checks.every(c=>c.pass),limitations:['Blur is an explicitly dispatched browser event, not an observed mobile OS app-switch. Physical background/foreground lifecycle remains unverified.','If native rotation cancels the old touch sequence, lever ownership is additionally checked by an explicitly labelled stale PointerEvent replay.']};
 }
-async function prepareCandidate(page){
+export async function prepareCandidate(page,url='http://127.0.0.1:8765/index.html'){
   await page.events();
   await page.cdp('Page.bringToFront');await page.cdp('Emulation.setFocusEmulationEnabled',{enabled:true});await page.cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   // Select the same mobile renderer preset as a phone before the game boots.
@@ -666,7 +666,7 @@ async function prepareCandidate(page){
   const userAgent=await page.evaluate(()=>navigator.userAgent.replace(/\([^)]*\)/,'(Linux; Android 10; K)').replace(/ (?:Mobile )?Safari\//,' Mobile Safari/'));
   await page.cdp('Emulation.setUserAgentOverride',{userAgent,platform:'Linux armv8l'});
   await applyMetrics(page,mobileVariants[0]);
-  await page.goto('http://127.0.0.1:8765/index.html',{waitUntil:'commit',timeout:120000});
+  await page.goto(url,{waitUntil:'commit',timeout:120000});
   await page.waitForFunction(()=>document.getElementById('enterBtn')?.classList.contains('on'),undefined,{timeout:240000});
   return page.evaluate(()=>{
     const g=__game;g.running=false;g._govDone=true;
