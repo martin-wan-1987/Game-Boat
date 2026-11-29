@@ -5,7 +5,7 @@ import {ringSolid,chamferPlan} from './solid.js';
 import {buildPropulsion} from './propulsion.js';
 import {WeaponBattery} from './weapons.js';
 import {bakeStatic} from './mesh-bake.js';
-import {drawFlightDeck} from './flight-deck.js';
+import {drawFlightDeck,orientDeckText} from './flight-deck.js';
 import {insideOutline} from './deck-surface.js';
 const TAU=Math.PI*2,UP=new THREE.Vector3(0,1,0);
 function mesh(g,geo,mat,x=0,y=0,z=0){const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;g.add(m);return m;}
@@ -33,8 +33,33 @@ function hullTexture(S,side){return tex(4096,512,(g,w,h)=>{
   }
   g.save();g.translate(w*.927,py(S.hullTopY*.54));if(side<0)g.scale(-1,1);g.font=`${S.length<30?'bold ':''}${S.length<30?50:95}px Arial`;g.textAlign='center';g.lineWidth=3;g.strokeStyle='#3d464a';g.strokeText(S.number,0,0);g.fillStyle='#e0e0d9';g.fillText(S.number,0,0);g.restore();
 });}
+// Metres in the deck atlas, measured from the centre of the painted circle.
+function numberedHelipad(g,S){
+  const {x,radius}=S.helipad;
+  const halfLength=x+S.length/2-1.2;
+  const edge=dx=>S.deckHalfWidthAt(x+dx,1)-.65;
+  const aft=edge(-halfLength),mid=edge(0),fore=edge(halfLength);
+  g.beginPath();
+  g.moveTo(-halfLength,-aft);g.lineTo(0,-mid);g.lineTo(halfLength,-fore);
+  g.lineTo(halfLength,fore);g.lineTo(0,mid);g.lineTo(-halfLength,aft);g.closePath();
+  g.stroke();
+
+  g.beginPath();
+  g.arc(0,0,radius*.46,0,TAU);
+  g.moveTo(radius*.46,0);g.lineTo(halfLength,0);
+  g.moveTo(radius*1.62,-mid*.89);g.lineTo(radius*1.62,mid*.89);
+  for(const side of [-1,1]){
+    g.moveTo(0,side*radius*.88);g.lineTo(0,side*radius*1.38);
+    g.moveTo(radius*1.18,side*radius);g.lineTo(radius*1.18,side*mid*.78);
+  }
+  g.stroke();
+
+  const numberX=-(halfLength+radius)/2;
+  orientDeckText(g,numberX,0);
+  g.font=`bold ${radius*1.28}px Arial`;g.textAlign='center';g.textBaseline='middle';
+  g.fillText(S.number,0,0,radius*1.65);
+}
 function deckTexture(S){return tex(4096,1024,(g,w,h)=>{
-  const px=x=>(.5+x/S.length)*w,pz=z=>(.5-z/(S.deckHalfWidth*2))*h;
   g.fillStyle=S.appearance.deck;g.fillRect(0,0,w,h);
   if(S.appearance.planks){
     for(let i=0;i<220;i++){const z=i*h/220;g.fillStyle=i%3?'#8c7c66':'#9d8b70';g.fillRect(0,z,w,Math.max(1,h/220-1));
@@ -43,11 +68,18 @@ function deckTexture(S){return tex(4096,1024,(g,w,h)=>{
   for(let i=0;i<1500;i++){g.fillStyle='rgba(20,23,25,.05)';g.fillRect((i*.6180339%1)*w,(i*.4142135%1)*h,8+i%15,1+i%5);}
   drawFlightDeck(g,S,w,h);
   if(S.helipad){
-    const {x,radius:R}=S.helipad;
-    g.save();g.translate(px(x),pz(0));g.scale(w/S.length,h/(2*S.deckHalfWidth));
-    g.strokeStyle='#d0cdc0';g.lineWidth=.17;g.beginPath();g.arc(0,0,R,0,TAU);g.stroke();
-    g.fillStyle='#d0cdc0';g.fillRect(-1.55,-2.1,.46,4.2);g.fillRect(1.09,-2.1,.46,4.2);g.fillRect(-1.1,-.23,2.2,.46);g.restore();
-    g.strokeStyle='#bda74e';g.lineWidth=5;g.beginPath();g.moveTo(px(-88),pz(0));g.lineTo(px(-57),pz(0));g.stroke();
+    const {x,radius,marking}=S.helipad,sx=w/S.length,sy=h/(2*S.deckHalfWidth);
+    g.save();g.translate(w/2+x*sx,h/2);g.scale(sx,sy);
+    const numbered=marking==='numbered-rings';
+    g.fillStyle=g.strokeStyle=numbered ? '#e3e1d6' : '#d0cdc0';
+    g.lineWidth=numbered ? .24 : .17;
+    g.beginPath();g.arc(0,0,radius,0,TAU);g.stroke();
+    if(numbered)numberedHelipad(g,S);
+    else{
+      g.fillRect(-1.55,-2.1,.46,4.2);g.fillRect(1.09,-2.1,.46,4.2);g.fillRect(-1.1,-.23,2.2,.46);
+      g.strokeStyle='#bda74e';g.lineWidth=5/sy;g.beginPath();g.moveTo(-88-x,0);g.lineTo(-57-x,0);g.stroke();
+    }
+    g.restore();
   }
 });}
 const materialCache=new WeakMap();

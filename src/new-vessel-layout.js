@@ -5,7 +5,7 @@ import {chamferPlan} from './solid.js';
  * photo/game estimates, not shipyard plans. Local frame: +X bow, +Z starboard. */
 export const DESTROYER={
   id:'destroyer',name:'Nanchang',displayName:'南昌舰 · 055 型驱逐舰',designation:'101',number:'101',
-  appearance:{hull:'#858e94',antifoul:'#753b32',deck:'#515b63',paint:0xb9bec0,rust:.025},helipad:{x:-73,radius:8},
+  appearance:{hull:'#858e94',antifoul:'#753b32',deck:'#515b63',paint:0xb9bec0,rust:.025},helipad:{x:-73,radius:4.8,marking:'numbered-rings'},
   length:180,beamWater:20,draft:6.6,operatingDraft:5.5,designMass:13000000,deckY:5.3,hullTopY:5.12,
   cg:[-1,-.8,.015],gyradiusRoll:7.5,gyradiusPitch:49,gyradiusYaw:49,
   bridgeEye:[25,19.05,0],deckEye:[40,7.02,-5],walkStart:[58,-3],
