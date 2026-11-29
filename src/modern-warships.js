@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import {createNavalVessel,mesh,box,tube} from './naval-vessels.js';
-import {latticeMast,vlsBank,liferafts,glazedWheelhouse} from './model-fittings.js';
+import {latticeMast,vlsBank,liferafts,glazedWheelhouse,foreProfile,foreWindows} from './model-fittings.js';
 import {ringSolid,chamferPlan} from './solid.js';
 
 const profiles={
   sejong:{doors:[.43,.43],wing:1.5,glazing:bridgeGlazing,rake:.17,lowerMast:.22,finishFunnel:sejongFunnel},
   type052d:{doors:[.73],glazing:kunmingWheelhouse,rake:.12,lowerMast:.53,finishFunnel:lowFunnelCap},
-  zumwalt:{doors:[.58,.21],wing:0,glazing:bridgeGlazing},
+  zumwalt:{doors:[.58,.21],glazing:zumwaltWheelhouse},
 };
 const span=(h,y,bottom,top)=>THREE.MathUtils.lerp(h[bottom],h[top],(y-h.y0)/(h.y1-h.y0));
 const widthAt=(h,y)=>span(h,y,'w0','w1');
@@ -26,6 +26,27 @@ function kunmingWheelhouse(g,M,S){
   // forward chamfers, then ends partway down each side of the wheelhouse.
   const eaves=chamferPlan(h.x+.38,h.z,h.l1+2.1,h.w1+2.1,h.corner+1.15);
   glazedWheelhouse(g,M,h,{eaves,sillDepth:1.86,endX:h.x+h.l1*.19});
+}
+function zumwaltWheelhouse(g,M,S){
+  const [lower,upper]=S.houses,join=lower.y1;
+  const endX=lower.x+lower.l1/2-lower.w1*.68;
+  // The forward brow projects at the deckhouse joint and meets the existing
+  // sloping wall again behind each short side return.
+  function browRing(wall,y,forward,outboard){
+    const front=wall.x+lengthAt(wall,y)/2+forward;
+    const wallHalf=widthAt(wall,y)/2,edge=wallHalf+outboard;
+    const cut=wall.corner+.8*(forward+outboard);
+    return {y,points:[
+      [front-cut,edge],[front,edge-cut],[front,-edge+cut],[front-cut,-edge],
+      [endX,-edge],[endX-2,-wallHalf],[endX-2,wallHalf],[endX,edge],
+    ]};
+  }
+  const sill=browRing(lower,join-1.42,.24,.18);
+  const head=browRing(lower,join-.21,1.55,.84);
+  const lip=browRing(lower,join,1.88,1.02);
+  const shoulder=browRing(upper,join+2.45,0,0);
+  mesh(g,ringSolid([sill,head,lip,shoulder]).geometry,M.grey);
+  foreWindows(g,M.glass,foreProfile(sill,endX),foreProfile(head,endX));
 }
 function bridgeGlazing(g,M,S){
   const bridge=S.houses[1],profile=profiles[S.id],y=bridge.y1-.94;
