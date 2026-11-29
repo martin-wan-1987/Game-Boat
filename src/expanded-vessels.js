@@ -198,6 +198,42 @@ function yamatoDetails(g,M,S){
   for(const side of [-1,1])modelLabel(g,'大和',-109,5.5,side*11.5,7,2,side<0?Math.PI:0);
   return {spin};
 }
+function iowaDetails(g,M,S){
+  const crane=new THREE.Group();
+  crane.position.set(-S.length/2+.8,S.deckY,0);
+  g.add(crane);
+  // The narrow foot fits between the transom and the deck walking area.
+  for(const [top,bottom,height,y,material] of [[1.48,1.65,.50,.25,M.grey],[1.28,1.28,.26,.63,M.dark]]){
+    mesh(crane,new THREE.CylinderGeometry(top,bottom,height,20),material,0,y,0).scale.x=.40;
+  }
+
+  // The stowed crane has a continuous knee and a shallow, forward-facing jib.
+  // Both side plates come from the same profile in the ship's X/Y plane.
+  const shoulder=new THREE.Vector2(.83,8.9),tip=new THREE.Vector2(11.7,9.35);
+  const jib=new THREE.Shape();
+  jib.moveTo(-.48,.76);
+  jib.lineTo(shoulder.x,shoulder.y);
+  jib.lineTo(tip.x,tip.y);
+  jib.lineTo(tip.x,tip.y-.7);
+  jib.lineTo(3.85,7.64);
+  jib.quadraticCurveTo(2.18,7.4,1.96,5.64);
+  jib.lineTo(.20,.76);
+  jib.closePath();
+  const halfWidth=.79,thickness=.19;
+  const plate=new THREE.ExtrudeGeometry(jib,{depth:thickness,bevelEnabled:false,curveSegments:6});
+  for(const z of [-halfWidth,halfWidth-thickness])mesh(crane,plate,M.grey,0,0,z);
+  // The cap spans the plates along the sloped upper edge.
+  const capCentre=shoulder.clone().lerp(tip,.5);
+  const cap=box(crane,M.grey,capCentre.x,capCentre.y,0,shoulder.distanceTo(tip),.13,2*halfWidth+.12);
+  cap.rotation.z=Math.atan2(tip.y-shoulder.y,tip.x-shoulder.x);
+  for(const [x,y,radius] of [[-.03,1.52,.30],[1.57,7.99,.41],[tip.x-.34,tip.y-.39,.34]]){
+    mesh(crane,new THREE.CylinderGeometry(radius,radius,2*halfWidth-thickness,14),M.dark,x,y,0).rotation.x=Math.PI/2;
+  }
+  const lineX=tip.x-.12,blockY=tip.y-2.8;
+  tube(crane,M.steel,[lineX,tip.y-.4,0],[lineX,blockY,0],.06);
+  box(crane,M.dark,lineX,blockY,0,.34,.43,.29);
+  return battleshipDetails(g,M,S);
+}
 function typhoonDetails(g,M,S){
   const rubber=new THREE.MeshStandardMaterial({color:0x3a4042,roughness:.72,metalness:.07});
   const panel=new THREE.MeshStandardMaterial({color:0x383e40,roughness:.77,metalness:.05});
@@ -235,5 +271,5 @@ export const createHoubei=o=>createNavalVessel(HOUBEI,{...o,glazing:houbeiWheelh
 export const createLiaoning=o=>createNavalVessel(LIAONING,{...o,glazing:liaoningIsland,fittings:liaoningGalleries,decorate:liaoningDeck});
 export const createSpirit=o=>createNavalVessel(SPIRIT,{...o,decorate:spiritDetails,glazing:none,fittings:none});
 export const createYamato=o=>createNavalVessel(YAMATO,{...o,decorate:yamatoDetails});
-export const createIowa=o=>createNavalVessel(IOWA,{...o,decorate:battleshipDetails});
+export const createIowa=o=>createNavalVessel(IOWA,{...o,decorate:iowaDetails});
 export const createTyphoon=o=>createNavalVessel(TYPHOON,{...o,decorate:typhoonDetails,glazing:none,fittings:none});
