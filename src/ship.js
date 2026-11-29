@@ -111,8 +111,8 @@ function makeNormalTexture(size = 512, strength = 2.2, freq = 12, seed = 0) {
  * to keep that straight — getting it wrong paints the red bottom on the
  * upper hull.
  *
- * @param {boolean} mirror  true for the port side. Text glyphs are flipped
- *   about their anchor so the hull number reads correctly from outside on
+ * @param {boolean} mirror  true for the port side. Draft marks are flipped
+ *   about their anchor so the scales read correctly from outside on
  *   *both* sides (feature positions are unchanged).
  */
 function makeHullTexture(mirror = false) {
@@ -122,7 +122,7 @@ function makeHullTexture(mirror = false) {
     const flip = () => { if (mirror) g.scale(-1, 1); };
 
     // topside haze grey over everything
-    g.fillStyle = '#7e858c';
+    g.fillStyle = '#92999b';
     g.fillRect(0, 0, w, h);
     // anti-fouling red below the waterline
     g.fillStyle = '#5d3129';
@@ -168,7 +168,6 @@ function makeHullTexture(mirror = false) {
         g.stroke();
       }
     };
-    rust(w * 0.79, py(2.6), 10, 60);       // hawse
     rust(w * 0.052, py(1.2), 6, 40);       // fwd draft marks
     rust(w * 0.935, py(1.2), 6, 40);       // aft draft marks
     for (let i = 0; i < 9; i++) rust(Math.random() * w, py(2 + Math.random() * 8), 3, 34);
@@ -188,7 +187,7 @@ function makeHullTexture(mirror = false) {
       g.stroke();
     }
     // plate seams
-    g.strokeStyle = 'rgba(48,54,60,0.32)';
+    g.strokeStyle = 'rgba(48,54,60,0.10)';
     g.lineWidth = 1.2;
     for (let i = 0; i <= 26; i++) {
       const x = (i / 26) * w;
@@ -215,22 +214,6 @@ function makeHullTexture(mirror = false) {
         g.restore();
       }
     }
-
-    // hull number, high on the bow plating
-    g.save();
-    g.translate(w * 0.845, py(11));
-    flip();
-    g.fillStyle = '#d8dcd4';
-    g.font = 'bold 78px "Helvetica Neue", Arial, sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(SHIP.number, 0, 0);
-    g.restore();
-
-    // anchor hawse pipe
-    g.fillStyle = 'rgba(16,18,20,0.95)';
-    g.beginPath();
-    g.ellipse(w * 0.79, py(3.2), 14, 20, 0, 0, 7);
-    g.fill();
 
     noiseOverlay(g, w, h, 15);
   });
@@ -397,7 +380,7 @@ function makeDeckTexture() {
 
 function makePanelTexture() {
   return canvasTex(1024,512,(g,w,h)=>{
-    g.fillStyle='#8d9395';g.fillRect(0,0,w,h);noiseOverlay(g,w,h,9);
+    g.fillStyle='#b5babb';g.fillRect(0,0,w,h);noiseOverlay(g,w,h,9);
     g.strokeStyle='rgba(37,44,46,.15)';g.lineWidth=1;
     for(let x=0;x<w;x+=96){g.beginPath();g.moveTo(x,0);g.lineTo(x,h);g.stroke();}
     for(let y=0;y<h;y+=85){g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();}
@@ -427,7 +410,7 @@ function shipMaterials() {
     dark:mat('Gallery recesses',{color:0x414b50}),
     steel:mat('Machinery steel',{color:0x687277,roughness:0.53,metalness:0.45}),
     white:mat('Radomes and rafts',{color:0xd4d7cd,roughness:0.9}),
-    glass:mat('Bridge windows',{color:0x294e5c,roughness:0.085,metalness:0.05,clearcoat:1,clearcoatRoughness:0.06,transparent:true,opacity:0.35,depthWrite:false}),
+    glass:mat('Bridge windows',{color:0x18343a,roughness:0.24,metalness:0.18,clearcoat:0.55,clearcoatRoughness:0.18}),
     black:mat('Cables and apertures',{color:0x1f262a}),
     yellow:mat('Deck equipment',{color:0xba9c42}),
     red:mat('Fire equipment',{color:0xa34836}),
@@ -459,23 +442,55 @@ function deckShape() {
 // Each section meets the hull loft. At an elevator, the section turns
 // inboard under the platform and exposes the hangar wall and its sill.
 function buildDeckSides(g,mats) {
-  const Y=SHIP.deckY, skin=[];
-  const quad=(a,b,c,d)=>skin.push(...a,...b,...c,...c,...b,...d);
+  const Y=SHIP.deckY,skin=[],colors=[];
+  const triangle=(a,b,c,shade=1)=>{
+    skin.push(...a,...b,...c);
+    for(let i=0;i<9;i++)colors.push(shade);
+  };
+  const quad=(a,b,c,d,shade)=>{triangle(a,b,c,shade);triangle(c,b,d,shade);};
   const lowerEdge=(x,side)=>hullPoint((x+HALF_L)/SHIP.length,
     0.83-0.39*THREE.MathUtils.smoothstep(x,HALF_L-27,HALF_L),side).toArray();
   const rim=(x,side)=>[x,Y-1.56,side*deckHalfWidth(x,side)];
+  const mix=THREE.MathUtils.lerp;
+  function section(x,side) {
+    const lip=rim(x,side),root=lowerEdge(x,side);
+    // Wide overhangs have a gallery fascia above the inclined bottom plate.
+    const breadth=THREE.MathUtils.smoothstep(Math.abs(lip[2])-SHIP.beamWater/2,0,8);
+    const chine=[x,mix(lip[1],root[1],.74),mix(lip[2],root[2],mix(.74,.16,breadth))];
+    const face=(v,depth=0)=>[x,mix(lip[1],chine[1],v),mix(lip[2],chine[2],v)-side*depth];
+    return {lip,root,chine,face};
+  }
   for(const side of [-1,1]) {
     const elevators=LAYOUT.elevators.filter(e=>e.side===side);
+    // Short groups beside the lifts, where the deck projection can house a gallery.
+    const openings=elevators.flatMap(e=>Array.from({length:3},(_,i)=>{
+      const a=e.x+e.length*(.66+i*.24);
+      return [a,a+e.length*.18];
+    }).filter(([a,b])=>Math.min(deckHalfWidth(a,side),deckHalfWidth(b,side))-SHIP.beamWater/2>=e.width/2));
     const stations=[...new Set([
       ...DECK_OUTLINE.filter(([,z])=>side*z>0).map(([x])=>x),
       ...SHIP.hullStations.map(([t])=>t*SHIP.length-HALF_L),
       ...elevators.flatMap(e=>[e.x-e.length/2,e.x+e.length/2]),
+      ...openings.flat(),
     ])].sort((a,b)=>a-b);
     for(let i=1;i<stations.length;i++){
       const a=stations[i-1],b=stations[i],mid=(a+b)/2;
       const inLift=elevators.some(e=>Math.abs(mid-e.x)<e.length/2);
-      if(!inLift)quad(rim(a,side),lowerEdge(a,side),rim(b,side),lowerEdge(b,side));
-      const edgeA=rim(a,side),edgeB=rim(b,side);
+      if(inLift)continue;
+      const A=section(a,side),B=section(b,side);
+      quad(A.chine,A.root,B.chine,B.root);
+      const opening=openings.find(([lo,hi])=>lo<mid&&mid<hi);
+      if(opening) {
+        const head=.17,sill=.82,depth=1.4;
+        const reveal=(t)=>quad(A.face(t),A.face(t,depth),B.face(t),B.face(t,depth),.62);
+        quad(A.lip,A.face(head),B.lip,B.face(head));
+        quad(A.face(sill),A.chine,B.face(sill),B.chine);
+        reveal(head);reveal(sill);
+        for(const s of [A,B])if(opening.includes(s.lip[0]))
+          quad(s.face(head),s.face(sill),s.face(head,depth),s.face(sill,depth),.56);
+        quad(A.face(head,depth),A.face(sill,depth),B.face(head,depth),B.face(sill,depth),.12);
+      }else quad(A.lip,A.chine,B.lip,B.chine);
+      const edgeA=A.lip,edgeB=B.lip;
       const length=Math.hypot(b-a,edgeB[2]-edgeA[2]),angle=-Math.atan2(edgeB[2]-edgeA[2],b-a);
       const railZ=(edgeA[2]+edgeB[2])/2;
       const catwalk=box(g,mats.dark,mid,Y-.85,railZ,length,.24,1.15);
@@ -483,22 +498,41 @@ function buildDeckSides(g,mats) {
       const net=mesh(g,new THREE.PlaneGeometry(length,1.7),mats.net,mid,Y-.55,railZ+side*.6);
       net.rotation.order='YXZ';net.rotation.set(-Math.PI/2,angle,0);
     }
+    // End plates close the break in section at each lift and both ends.
+    for(const x of [-HALF_L,HALF_L,...elevators.flatMap(e=>[e.x-e.length/2,e.x+e.length/2])]) {
+      const {lip,root,chine}=section(x,side);
+      triangle(lip,chine,root);
+    }
     for(const e of elevators) {
-      const wallZ=e.z-side*(e.width/2-0.4),outerZ=e.z+side*e.width/2;
-      const low=Y-10.4,high=Y-2.4;
-      box(g,mats.dark,e.x,(low+high)/2,wallZ,e.length,high-low,.35);
-      box(g,mats.steel,e.x,low,wallZ+side*.65,e.length,.43,2);
-      for(let y=low+.6;y<high;y+=.58)
-        box(g,mats.steel,e.x,y,wallZ+side*.2,e.length-.9,.07,.09);
-      for(const direction of [-1,1]) {
-        const x=e.x+direction*e.length/2;
-        quad(rim(x,side),lowerEdge(x,side),[x,high,wallZ],[x,low,wallZ]);
-        strut(g,mats.grey,[x,low,wallZ],[x,Y-1.6,outerZ],.28);
-        box(g,mats.grey,x,(high+low)/2,wallZ+side*.26,.55,high-low,.45);
+      const aft=e.x-e.length/2,fore=e.x+e.length/2;
+      const jambZ=e.z-side*e.width/2,edgeZ=e.z+side*(e.width/2-.38);
+      const low=Y-10.4,top=rim(e.x,side)[1],height=top-low;
+      // The closed hull is the inboard limit of the recess. The wider port
+      // overhang naturally exposes a deeper reveal than the three on starboard.
+      const bayStations=stations.filter(x=>x>=aft&&x<=fore);
+      const shell=Math.max(...bayStations.map(x=>side*hullPoint((x+HALF_L)/SHIP.length,1,side).z));
+      const backZ=side*(shell+.16),depth=side*(jambZ-backZ);
+      box(g,mats.black,e.x,low+height/2,backZ,e.length,height,.18);
+      box(g,mats.steel,e.x,low,(backZ+jambZ)/2+side*.6,e.length,.42,depth+1.2);
+      for(const x of [aft,fore]) {
+        quad(rim(x,side),lowerEdge(x,side),[x,top,jambZ],[x,low,jambZ]);
+        box(g,mats.dark,x,low+height/2,(backZ+jambZ)/2,.65,height,depth);
+        box(g,mats.grey,x,low+height/2,jambZ,.78,height,.52);
+        strut(g,mats.grey,[x,low,jambZ],[x,top,edgeZ],.23);
       }
-      // Rib the underside of each raised platform, visible from the broadside.
-      for(let x=e.x-e.length*.4;x<e.x+e.length*.45;x+=e.length*.2)
-        box(g,mats.steel,x,Y-1.7,e.z,.31,.45,e.width);
+      // The raised door leaves a narrow stack above the open passage.
+      for(let slat=0;slat<3;slat++)
+        box(g,mats.steel,e.x,top-.22-slat*.32,jambZ-side*slat*.09,e.length,.36,.32);
+
+      // A lower chord and triangular webs carry each transverse deck beam.
+      const chordY=top-e.width*.10,panels=Math.ceil(e.length/5);
+      box(g,mats.grey,e.x,chordY,edgeZ,e.length,.29,.42);
+      for(let i=0;i<panels;i++) {
+        const x=aft+e.length*i/panels,next=aft+e.length*(i+1)/panels,mid=(x+next)/2;
+        box(g,mats.steel,mid,top-.14,e.z,.27,.32,e.width);
+        strut(g,mats.steel,[x,chordY,edgeZ],[mid,top,edgeZ],.14,4);
+        strut(g,mats.steel,[mid,top,edgeZ],[next,chordY,edgeZ],.14,4);
+      }
     }
   }
   // The bluff flight-deck lip closes into the fine bow; the two pale
@@ -518,6 +552,7 @@ function buildDeckSides(g,mats) {
     }
   }
   const plating=new THREE.BufferGeometry();
+  plating.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   plating.setAttribute('position',new THREE.Float32BufferAttribute(skin,3));plating.computeVertexNormals();
   mesh(g,plating,mats.underside);
 }
@@ -561,23 +596,31 @@ function profileSlab(parent,material,outline,y,thickness) {
 function bridgeHouse(parent,mats,cx,cz,house) {
   const {y,length,width,corner}=house;
   const outline=houseOutline(cx,cz,length,width,corner);
+  const brow=houseOutline(cx,cz,length+1,width+1,corner+0.35);
   const gallery=houseOutline(cx,cz,length+2.4,width+2.4,corner+0.8);
   profileSlab(parent,mats.grey,gallery,y,0.4);
   profileSlab(parent,mats.island,outline,y+1.2,1.2);
-  // Each window follows a facet; the clipped corners and overhanging wings
-  // are part of the same profile as the sill, roof and exterior gallery.
+  const sill=y+1.2,head=house.roofY-0.35;
+  // The exterior glass inclines from the sill to the brow. Its outward
+  // winding leaves a clear view from BRIDGE_EYE through the same frames.
   for(let i=0;i<outline.length;i++) {
-    const a=outline[i],b=outline[(i+1)%outline.length];
-    const dx=b[0]-a[0],dz=b[1]-a[1],span=Math.hypot(dx,dz),angle=-Math.atan2(dz,dx);
-    const window=box(parent,mats.glass,(a[0]+b[0])/2,y+2,(a[1]+b[1])/2,span,1.2,0.08);
-    window.rotation.y=angle;
-    const bays=Math.ceil(span/1.65);
-    for(let k=0;k<=bays;k++) {
-      const f=k/bays,m=box(parent,mats.grey,a[0]+dx*f,y+2,a[1]+dz*f,0.11,1.3,0.17);
-      m.rotation.y=angle;
+    const j=(i+1)%outline.length;
+    const at=(ring,height,t)=>[
+      THREE.MathUtils.lerp(ring[i][0],ring[j][0],t),height,
+      THREE.MathUtils.lerp(ring[i][1],ring[j][1],t),
+    ];
+    const pane=new THREE.PlaneGeometry(1,1);
+    pane.attributes.position.array.set([
+      ...at(brow,head,1),...at(brow,head,0),...at(outline,sill,1),...at(outline,sill,0),
+    ]);
+    pane.computeVertexNormals();
+    mesh(parent,pane,mats.glass);
+    const bays=Math.ceil(Math.hypot(outline[j][0]-outline[i][0],outline[j][1]-outline[i][1])/2);
+    for(let k=0;k<bays;k++) {
+      strut(parent,mats.grey,at(outline,sill,k/bays),at(brow,head,k/bays),0.12,4);
     }
   }
-  profileSlab(parent,mats.grey,houseOutline(cx,cz,length+0.9,width+0.9,corner+0.3),house.roofY,0.35);
+  profileSlab(parent,mats.grey,houseOutline(cx,cz,length+1.6,width+1.6,corner+0.55),house.roofY,0.35);
   railing(parent,mats,[...gallery,gallery[0]],y,2.5);
 }
 
@@ -593,7 +636,10 @@ function buildIsland(mats) {
     strut(g,mats.grey,[x,Y+8.9,cz+side*d/2],[x,shoulder.y-4.5,cz+side*(shoulder.width/2-0.4)],0.17);
   }
   // Enterprise's broad overhanging two-level bridge is its main recognition feature.
-  for(const house of I.houses) bridgeHouse(g,mats,cx,cz,house);
+  for(const [i,house] of I.houses.entries()) {
+    if(i>0)profileSlab(g,mats.island,houseOutline(cx,cz,house.length,house.width,house.corner),house.y,house.y-I.houses[i-1].roofY);
+    bridgeHouse(g,mats,cx,cz,house);
+  }
   // Cantilevered galleries, stairs, piping and the port-side white 65.
   for(const y of [Y+5.3,Y+11.2]) {
     box(g,mats.grey,cx-3,y,cz-d/2-2.4,l-7,0.3,4.8);
@@ -611,7 +657,7 @@ function buildIsland(mats) {
   });
   const islandNumber=new THREE.MeshStandardMaterial({name:'Enterprise island number',map:numerals,alphaTest:.4,roughness:.74});
   for(const side of [-1,1]) {
-    mesh(g,new THREE.PlaneGeometry(12.2,5.3),islandNumber,cx+2,shoulder.y-2.65,cz+side*(shoulder.width/2-0.32)).rotation.y=side>0?0:Math.PI;
+    mesh(g,new THREE.PlaneGeometry(12.2,5.3),islandNumber,cx-1,shoulder.y-2.65,cz+side*(shoulder.width/2-0.32)).rotation.y=side>0?0:Math.PI;
     for(let y=Y+2;y<Y+13;y+=0.65)strut(g,mats.steel,[cx-l/2+2,y,cz+side*(d/2+0.25)],[cx-l/2+3.1,y,cz+side*(d/2+0.25)],0.06);
     for(const x of [cx-l/2+2,cx-l/2+3.1])strut(g,mats.steel,[x,Y+1,cz+side*(d/2+0.25)],[x,Y+13,cz+side*(d/2+0.25)],0.08);
   }
@@ -694,17 +740,20 @@ function buildIsland(mats) {
 }
 function buildFittings(mats) {
   const g=new THREE.Group();
-  // Ship-side fittings are placed against the shared hull loft, not fixed widths.
-  for(const side of [-1,1])for(let x=-149;x<=133;x+=6.8) {
-    const p=hullPoint((x+HALF_L)/SHIP.length,0.91,side);
-    const z=side*Math.min(Math.abs(p.z)+0.8,deckHalfWidth(x,side)-1);
-    const raft=mesh(g,new THREE.CylinderGeometry(0.42,0.42,1.8,10),mats.white,x,SHIP.deckY-2.7,z);raft.rotation.z=Math.PI/2;
-    box(g,mats.dark,x,SHIP.deckY-3.25,z,2.3,0.2,1.0);
-    for(const dx of [-0.55,0.55])box(g,mats.steel,x+dx,SHIP.deckY-2.72,z,0.08,0.88,0.82);
-  }
-  for(const side of [-1,1])for(let x=-155;x<153;x+=8) {
-    const p=hullPoint((x+HALF_L)/SHIP.length,0.65,side);
-    mesh(g,new THREE.CircleGeometry(0.28,10),mats.black,x,p.y,p.z+side*0.06).rotation.y=side>0?0:Math.PI;
+  // Raft racks hang from the deck edge in short groups flanking each lift.
+  for(const e of LAYOUT.elevators)for(const end of [-1,1]) {
+    const x=e.x+end*(e.length/2+5),halfRack=4;
+    const z1=e.side*deckHalfWidth(x-halfRack,e.side),z2=e.side*deckHalfWidth(x+halfRack,e.side);
+    const rack=new THREE.Group();
+    rack.position.set(x,SHIP.deckY-1.94,(z1+z2)/2+e.side*.32);
+    rack.rotation.y=-Math.atan2(z2-z1,2*halfRack);
+    g.add(rack);
+    box(rack,mats.steel,0,-.42,-e.side*.24,2*halfRack,.22,1.65);
+    for(const dx of [-3,-1,1,3]) {
+      const raft=mesh(rack,new THREE.CylinderGeometry(.42,.42,1.82,10),mats.white,dx,0,0);
+      raft.rotation.z=Math.PI/2;
+      for(const strap of [-.56,.56])box(rack,mats.steel,dx+strap,0,0,.09,.85,.75);
+    }
   }
   // Anchor pockets, ring, shank and flukes on both sides of the fine bow.
   for(const side of [-1,1]) {
@@ -765,7 +814,7 @@ function buildFittings(mats) {
 
 export function createCarrier({quality='high'}={}) {
   const group=new THREE.Group();group.name=SHIP.name;
-  const mats=shipMaterials();mats.underside=new THREE.MeshStandardMaterial({name:'Sponson underside',color:0x737d82,roughness:0.8,side:THREE.DoubleSide});
+  const mats=shipMaterials();mats.underside=new THREE.MeshStandardMaterial({name:'Sponson underside',color:0x899398,vertexColors:true,roughness:0.8,side:THREE.DoubleSide});
   const hull=buildHull(mats.hull,mats.hullPort,quality==='low'?80:160,quality==='low'?18:32);
   group.add(hull,buildDeck(mats));
   const island=buildIsland(mats);group.add(island,buildFittings(mats));

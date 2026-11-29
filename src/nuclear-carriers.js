@@ -3,6 +3,7 @@ import {createNavalVessel,mesh,box,tube,rail} from './naval-vessels.js';
 import {modelLabel,latticeMast,liferafts,gallery} from './model-fittings.js';
 import {ringSolid,chamferPlan} from './solid.js';
 import {flightFrame,flightWires} from './flight-deck.js';
+import {insideOutline} from './deck-surface.js';
 
 export function flightDeckEquipment(g,M,S){
   const operations=S.flightOperations;
@@ -109,31 +110,45 @@ function carrierDeckSides(g,M,S,loft){
 }
 
 function bridgeGlazing(g,M,S){
+  const vertices=[],uv=[];
   for(const h of S.houses.slice(1)){
-    const y=h.y1-1.15,t=(y-h.y0)/(h.y1-h.y0);
-    const width=THREE.MathUtils.lerp(h.w0,h.w1,t),length=THREE.MathUtils.lerp(h.l0,h.l1,t);
-    const band=chamferPlan(h.x,h.z,length+.3,width+.3,h.corner);
-    const roof=chamferPlan(h.x,h.z,h.l1+1.15,h.w1+1.15,h.corner+.26);
-    mesh(g,ringSolid([{y:h.y1-.26,points:roof},{y:h.y1,points:roof}]).geometry,M.grey);
-    for(let i=0;i<band.length;i++){
-      const a=band[i],b=band[(i+1)%band.length];
-      const dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz),bays=Math.ceil(length/1.8);
-      for(let j=0;j<bays;j++){
-        const u=(j+.5)/bays;
-        const pane=box(g,M.glass,a[0]+u*dx,y,a[1]+u*dz,length/bays-.13,1.13,.12);
-        pane.rotation.y=-Math.atan2(dz,dx);
+    // Parallel offsets of a 45-degree chamfer keep the glass, sill and
+    // gallery on the same eight wall faces as each tier changes section.
+    const section=(y,outset)=>{
+      const t=THREE.MathUtils.clamp((y-h.y0)/(h.y1-h.y0),0,1);
+      const length=THREE.MathUtils.lerp(h.l0,h.l1,t),width=THREE.MathUtils.lerp(h.w0,h.w1,t);
+      return {y,points:chamferPlan(h.x,h.z,length+2*outset,width+2*outset,h.corner+(2-Math.SQRT2)*outset)};
+    };
+    const sillY=h.y1-2.02,headY=h.y1-.38;
+    const sill=section(sillY,1.25),brow=section(h.y1+.08,1.55);
+    mesh(g,ringSolid([section(sillY-.80,0),section(sillY-.28,1.25),sill]).geometry,M.grey);
+    mesh(g,ringSolid([section(headY,1.55),brow]).geometry,M.grey);
+    rail(g,M.steel,brow.points.slice(2,6),brow.y,{height:.88});
+    const glass=[section(sillY,.06),section(headY,.06)];
+    for(let i=0;i<sill.points.length;i++){
+      const next=(i+1)%sill.points.length;
+      const [a,b]=[glass[0].points[i],glass[0].points[next]];
+      const span=Math.hypot(b[0]-a[0],b[1]-a[1]),bays=Math.ceil(span/1.8);
+      // Leave the painted house visible between adjacent panes as a mullion.
+      for(let bay=0;bay<bays;bay++){
+        const left=bay/bays+.09/span,right=(bay+1)/bays-.09/span;
+        for(const [u,row] of [[left,0],[right,0],[left,1],[left,1],[right,0],[right,1]]){
+          const {y,points}=glass[row],a=points[i],b=points[next];
+          vertices.push(THREE.MathUtils.lerp(a[0],b[0],u),y,THREE.MathUtils.lerp(a[1],b[1],u));
+          uv.push(u,row);
+        }
       }
     }
   }
+  const panes=new THREE.BufferGeometry();
+  panes.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  panes.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  panes.computeVertexNormals();mesh(g,panes,M.glass);
 }
 function carrierDetails(g,M,S){
   const ix=S.islandX,iz=S.superstructure.z,roof=S.bridgeRoof.y;
-  for(const h of S.houses){
-    gallery(g,M,{x:h.x,y:h.y1+.13,z:iz-h.w1/2-1.1,length:h.l1*.86,width:1.6});
-    for(const side of [-1,1])for(let x=h.x-h.l1*.35;x<h.x+h.l1*.37;x+=2.5){
-      tube(g,M.steel,[x,h.y1-.8,iz+side*h.w1/2],[x,h.y1+.05,iz+side*h.w1/2],.055);
-    }
-  }
+  const base=S.houses[0];
+  gallery(g,M,{x:base.x,y:base.y1+.13,z:base.z-base.w1/2-1.1,length:base.l1*.86,width:1.6});
   const shoulder=S.houses[1],numberY=shoulder.y0+(shoulder.y1-shoulder.y0)*.36;
   const halfWidth=THREE.MathUtils.lerp(shoulder.w0,shoulder.w1,.36)*.5;
   for(const side of [-1,1]){
@@ -175,9 +190,11 @@ function carrierDetails(g,M,S){
   // A separate SPS-48 panel sits forward on Nimitz; Ford carries integrated
   // fixed arrays. The aft move/three lifts/three wires are in its own layout.
   if(S.family==='nimitz'){
-    const panel=box(g,M.grey,ix+15,roof+6,iz,4.8,6,.4);panel.rotation.z=-.15;
-    tube(g,M.steel,[ix+15,roof,iz],[ix+15,roof+3,iz],.32);
-    for(let y=-2.5;y<2.6;y+=.5)box(g,M.steel,ix+15,roof+6+y,iz+.24,4.6,.045,.035);
+    const x=ix+15;
+    const support=S.houses.reduce((y,h)=>insideOutline(h.rings.at(-1).points,x,iz)?Math.max(y,h.y1):y,S.deckY);
+    const panel=box(g,M.grey,x,roof+6,iz,4.8,6,.4);panel.rotation.z=-.15;
+    tube(g,M.steel,[x,support,iz],[x,roof+3,iz],.32);
+    for(let y=-2.5;y<2.6;y+=.5)box(g,M.steel,x,roof+6+y,iz+.24,4.6,.045,.035);
   }
   for(const side of [-1,1])for(const end of [-1,1]){
     const x=S.bridgeRoof.x+end*S.bridgeRoof.length*.34,z=iz+side*S.bridgeRoof.width*.43;

@@ -45,13 +45,20 @@ function makeCarrier(config){
  * Small-fitting dimensions are photo estimates, not shipyard drawings. */
 export const NUCLEAR_CARRIERS=[
   {id:'nimitz',number:68,english:'Nimitz',chinese:'尼米兹',family:'nimitz',islandX:-30,islandLength:51,mastHeight:26,radar:'lattice',domes:[[-17,-5,1.3],[10,5,1.2]],yardSpans:[18,13]},
-  {id:'eisenhower',number:69,english:'Dwight D. Eisenhower',chinese:'艾森豪威尔',family:'nimitz',islandX:-30,islandLength:51,mastHeight:25,radar:'lattice',domes:[[-16,-5,1.2],[10,5,1.5],[0,0,1.7]],yardSpans:[20,14]},
-  {id:'vinson',number:70,english:'Carl Vinson',chinese:'卡尔·文森',family:'nimitz',islandX:-31,islandLength:52,mastHeight:27,radar:'lattice',domes:[[-18,-4,1.5],[12,5,1.2]],yardSpans:[19,14]},
-  {id:'roosevelt',number:71,english:'Theodore Roosevelt',chinese:'罗斯福',family:'nimitz',islandX:-30,islandLength:53,mastHeight:25,radar:'lattice',domes:[[-17,-5,1.5],[10,5,1.2],[2,-5,1.1]],yardSpans:[18,14]},
-  {id:'lincoln',number:72,english:'Abraham Lincoln',chinese:'林肯',family:'nimitz',islandX:-30,islandLength:53,mastHeight:25,radar:'lattice',domes:[[-16,-5,1.4],[13,5,1.4],[1,-5,1.1]],yardSpans:[19,14]},
-  {id:'washington',number:73,english:'George Washington',chinese:'华盛顿',family:'nimitz',islandX:-31,islandLength:53,mastHeight:27,radar:'lattice',domes:[[-18,-5,1.5],[11,5,1.4],[1,0,1.8]],yardSpans:[19,13]},
-  {id:'stennis',number:74,english:'John C. Stennis',chinese:'斯坦尼斯',family:'nimitz',islandX:-31,islandLength:53,mastHeight:26,radar:'lattice',domes:[[-17,-5,1.6],[10,5,1.3]],yardSpans:[20,14]},
-  {id:'truman',number:75,english:'Harry S. Truman',chinese:'杜鲁门',family:'nimitz',islandX:-31,islandLength:53,mastHeight:26,radar:'lattice',domes:[[-17,-5,1.5],[12,5,1.3],[1,-5,1.0]],yardSpans:[19,14]},
-  {id:'bush',number:77,english:'George H. W. Bush',chinese:'布什',family:'nimitz',islandX:-36,islandLength:47,mastHeight:24,radar:'integrated',domes:[[-15,-5,1.5],[10,4,1.4],[0,-4,1.1]],yardSpans:[16,12]},
-  {id:'ford',number:78,english:'Gerald R. Ford',chinese:'福特',family:'ford',islandX:-75,islandLength:39,mastHeight:20,radar:'integrated',domes:[[-11,-4,1.4],[9,4,1.3]],yardSpans:[14,10]},
+  {id:'eisenhower',number:69,english:'Dwight D. Eisenhower',chinese:'艾森豪威尔',family:'nimitz',islandX:-30,islandLength:38,mastHeight:25,radar:'lattice',
+    // 2006 port-bow view 060617-N-0490C-010: paired forward caps, smaller aft silhouette.
+    domes:[[11,-4.6,1.5],[5,-4.8,2],[-13,-5,1.2]],yardSpans:[20,14]},
+  {id:'vinson',number:70,english:'Carl Vinson',chinese:'卡尔·文森',family:'nimitz',islandX:-31,islandLength:52,mastHeight:27,radar:'lattice',
+    domes:[[-18,-4,1.5],[12,3.5,1.2],[11.5,-3.2,2]],yardSpans:[19,16.5]},
+  {id:'roosevelt',number:71,english:'Theodore Roosevelt',chinese:'罗斯福',family:'nimitz',islandX:-30,islandLength:53,mastHeight:25,radar:'lattice',
+    // Roofline in the January 2020 port-bow photo (200125-N-LH674-1073).
+    domes:[[12,5,1.5],[12,.5,1.5],[2,-2,2.25],[-17,-5,1.5]],yardSpans:[18,14]},
+  {id:'lincoln',number:72,english:'Abraham Lincoln',chinese:'林肯',family:'nimitz',islandX:-30,islandLength:53,mastHeight:25,radar:'lattice',domes:[[12,-4.4,2.0],[15,4.3,1.55],[-16,-4.5,1.55]],yardSpans:[19,16]},
+  {id:'washington',number:73,english:'George Washington',chinese:'华盛顿',family:'nimitz',islandX:-31,islandLength:35,mastHeight:27,radar:'lattice',domes:[[-14,0,1.5],[-11,-5,1.4],[-8,5,1.8]],yardSpans:[19,13]},
+  {id:'stennis',number:74,english:'John C. Stennis',chinese:'斯坦尼斯',family:'nimitz',islandX:-31,islandLength:53,mastHeight:26,radar:'lattice',
+    domes:[[12,-4.6,1.35],[-15.8,2.4,1.25],[-15,-4.7,1.3]],yardSpans:[20,16.5]},
+  {id:'truman',number:75,english:'Harry S. Truman',chinese:'杜鲁门',family:'nimitz',islandX:-31,islandLength:44,mastHeight:26,radar:'lattice',domes:[[-17,-5,1.5],[12,5,1.3],[1,-5,1.0]],yardSpans:[19,14]},
+  {id:'bush',number:77,english:'George H. W. Bush',chinese:'布什',family:'nimitz',islandX:-36,islandLength:47,mastHeight:24,radar:'integrated',domes:[[-16,-5,1.9],[8.5,-4.5,2],[13,-3.8,1.3]],yardSpans:[16,12]},
+  {id:'ford',number:78,english:'Gerald R. Ford',chinese:'福特',family:'ford',islandX:-71,islandLength:31,mastHeight:20,radar:'integrated',
+    domes:[[-6.8,-6.3,1.65],[2.2,6.3,1.95]],yardSpans:[14,13]},
 ].map(makeCarrier);
