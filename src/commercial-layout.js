@@ -1,5 +1,6 @@
 import {completeVessel} from './new-vessel-layout.js';
 import {paintIrinaHull} from './msc-irina-paint.js';
+import {paintFortuneHull} from './ever-fortune.js';
 const hull=[[0,.30,.30,3,2,0],[.035,.40,.56,3,2.1,0],[.12,.49,.96,3.1,2.4,0],[.36,.5,1,3.2,2.5,0],[.7,.49,1,3.2,2.4,.005],
   [.84,.40,.98,3,2.2,.04],[.94,.20,.87,2.6,2,.09],[1,.006,.54,2,1.6,.04]];
 const house=(x,z,y0,y1,l0,w0,l1=l0,w1=w0,corner=1)=>({x,z,y0,y1,l0,w0,l1,w1,corner});
@@ -54,7 +55,7 @@ export const CONTAINER_SHIPS=[
   {id:'msc-irina',name:'MSC Irina',displayName:'地中海伊琳娜号',designation:'MSC IRINA · 24,346 TEU',number:'MSC IRINA',
     length:399.9,beamWater:61.3,draft:17,deckY:15.7,mass:240000000,bridgeX:64,brand:'MSC',hullColour:'#17292e',deckColour:'#8a3930',houseColour:0xd8c491,paintHullMarkings:paintIrinaHull},
   {id:'ever-fortune',name:'Ever Fortune',displayName:'长福号',designation:'EVER FORTUNE · 23,992 TEU',number:'EVER FORTUNE',
-    length:399.9,beamWater:61.5,draft:16.5,deckY:16.2,mass:235000000,bridgeX:60,brand:'EVERGREEN',hullColour:'#17643f',deckColour:'#456348',houseColour:0xd9dfd5},
+    length:399.9,beamWater:61.5,draft:16.5,deckY:16.2,mass:235000000,bridgeX:60,brand:'EVERGREEN',hullColour:'#17643f',deckColour:'#456348',houseColour:0xd9dfd5,paintHullMarkings:paintFortuneHull},
   {id:'oocl-hong-kong',name:'OOCL Hong Kong',displayName:'东方香港号',designation:'OOCL HONG KONG · 21,413 TEU',number:'OOCL HONG KONG',
     length:399.9,beamWater:58.8,draft:16,deckY:15.4,mass:225000000,bridgeX:52,brand:'OOCL',hullColour:'#b7c0bf',deckColour:'#94675e',houseColour:0xe0dfd4},
 ].map(containerShip);
