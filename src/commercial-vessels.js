@@ -4,6 +4,7 @@ import {modelLabel,latticeMast,liferafts,gallery} from './model-fittings.js';
 import {ContainerCargo} from './container-cargo.js';
 import {ringSolid,chamferPlan} from './solid.js';
 import {aquaDomeLayout,iconHotelHouses,addAquaDome} from './icon-of-the-seas.js';
+import {addTheaterRig} from './symphony-of-the-seas.js';
 function containerDetails(g,M,S){
   const deck=S.deckY,bridge=S.houses.at(-1);
   const livery={
@@ -207,6 +208,7 @@ function cruiseDetails(g,M,S,houses,dome){
     const aft=well.x-well.length/2,stageY=S.deckY+4.2;
     box(g,M.grey,aft-9,S.deckY+1.96,0,25,3.92,21);
     pool(g,M,water,aft-15,stageY,0,10,8.8);
+    addTheaterRig(g,M,S);
     for(let i=0;i<7;i++){
       const height=.5+i*.8;
       box(g,teak,aft-9+i*1.52,stageY+height/2,0,1.6,height,20.6+i*.25);
