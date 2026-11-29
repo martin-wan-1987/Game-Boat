@@ -13,7 +13,7 @@ export const SEJONG=completeVessel({
   weapons:[gun('mk45',[60,5.25,0],{type:'main',calibre:.127,length:7.2,barrels:1,width:3.8,height:2.1,bodyLength:4.1}),ciws('goalkeeper',-39,13,0,'goalkeeper')],
   launchBanks:[{x:43,y:5.25,rows:6,cols:8},{x:-26,y:5.25,rows:10,cols:8}],
   radar:{x:13,y:14.2,width:4.6,height:4.1,offsetX:26,offsetZ:8.35,tilt:.13},
-  funnels:[{x:-3,bottom:12,top:25,length:10,width:11},{x:-33,bottom:6,top:22,length:12,width:12}],
+  funnels:[{x:-7.4,bottom:11.4,top:19,length:13.6,width:11},{x:-35.2,bottom:6,top:20.2,length:16,width:12}],
   mast:{x:12,y:19,z:0,height:22,width:6,radarWidth:4.6},
   dynamics:{...DESTROYER.dynamics,wettedArea:4800,swayArea:1030,thrust:4.6e6,freeSpeed:23},propulsion:propulsion(165.9,6.25,4.8,1.8),
 });

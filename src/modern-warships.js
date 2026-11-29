@@ -4,8 +4,8 @@ import {latticeMast,vlsBank,liferafts} from './model-fittings.js';
 import {ringSolid,chamferPlan} from './solid.js';
 
 const profiles={
-  sejong:{doors:[.43,.43],wing:1.5,rake:.17,lowerMast:.22},
-  type052d:{doors:[.73],wing:.82,rake:.12,lowerMast:.53},
+  sejong:{doors:[.43,.43],wing:1.5,rake:.17,lowerMast:.22,finishFunnel:sejongFunnel},
+  type052d:{doors:[.73],wing:.82,rake:.12,lowerMast:.53,finishFunnel:lowFunnelCap},
   zumwalt:{doors:[.58,.21],wing:0},
 };
 const span=(h,y,bottom,top)=>THREE.MathUtils.lerp(h[bottom],h[top],(y-h.y0)/(h.y1-h.y0));
@@ -53,23 +53,52 @@ function hangarFace(g,M,S,profile){
   const doorX=h.x-lengthAt(h,h.y0+height)/2-.22;
   box(g,M.grey,doorX,h.y0+height+.10,0,.74,.24,width+.32);
 }
-function angularFunnels(g,M,S,rake){
+function lowFunnelCap(g,M,f,crown){
+  const cap=chamferPlan(crown.x,0,f.length*.70,f.width*.64,1);
+  mesh(g,ringSolid([{y:f.top-.02,points:cap},{y:f.top+.28,points:cap}]).geometry,M.dark);
+  for(const side of [-1,1]){
+    const uptake=mesh(g,new THREE.CylinderGeometry(1,1.05,.44,16),M.rubber,crown.x,f.top+.44,side*f.width*.17);
+    uptake.scale.set(f.length*.24,1,f.width*.13);
+  }
+}
+function sejongFunnel(g,M,f,crown){
+  const collarY=f.top+.48;
+  const lip=chamferPlan(crown.x,0,crown.length-.15,crown.width-.15,1.1);
+  mesh(g,ringSolid([{y:f.top,points:crown.plan},{y:collarY,points:lip}]).geometry,M.rubber);
+
+  // Revolve the outer wall, flared rim and inner wall together. The dark collar
+  // closes the well below each mouth, including at a high orbit angle.
+  const wall=[[.88,0],[.88,.45],[1,.54],[.98,.94],[.94,1],[.79,1],[.74,.06]].map(([r,h])=>new THREE.Vector2(r,h));
+  for(const along of [-1,1])for(const side of [-1,1]){
+    const mouth=mesh(g,new THREE.LatheGeometry(wall,16),M.dark,
+      crown.x+along*crown.length*.21,collarY,side*crown.width*.205);
+    mouth.scale.set(crown.length*.205,crown.width*.27,crown.width*.20);
+  }
+
+  // Seat the grilles on the actual raked casing face and retain its slope.
+  const face={y0:f.bottom,y1:f.top,w0:f.width,w1:crown.width};
+  const height=crown.width*.40,y=f.top-height;
+  const level=(y-f.bottom)/(f.top-f.bottom);
+  const x=THREE.MathUtils.lerp(f.x,crown.x,level),length=THREE.MathUtils.lerp(f.length,crown.length,level);
+  const panelWidth=length*.21;
+  for(const side of [-1,1])for(const along of [-1,1]){
+    const centre=x+along*length*.17;
+    sidePanel(g,M.steel,face,side,centre,y,panelWidth,height,.055);
+    for(const division of [-.27,0,.27])sidePanel(g,M.dark,face,side,centre+division*panelWidth,y,.10,height,.12);
+  }
+}
+function angularFunnels(g,M,S,profile){
   for(const f of S.funnels){
-    const crownX=f.x-rake*(f.top-f.bottom);
+    const crown={x:f.x-profile.rake*(f.top-f.bottom),length:f.length*.76,width:f.width*.72};
     const base=chamferPlan(f.x,0,f.length,f.width,1.5);
-    const crown=chamferPlan(crownX,0,f.length*.76,f.width*.72,1.1);
-    mesh(g,ringSolid([{y:S.deckY,points:base},{y:f.bottom,points:base},{y:f.top,points:crown}]).geometry,M.grey);
-    const cap=chamferPlan(crownX,0,f.length*.70,f.width*.64,1);
-    mesh(g,ringSolid([{y:f.top-.02,points:cap},{y:f.top+.28,points:cap}]).geometry,M.dark);
-    for(const side of [-1,1]){
-      const uptake=mesh(g,new THREE.CylinderGeometry(1,1.05,.44,16),M.rubber,crownX,f.top+.44,side*f.width*.17);
-      uptake.scale.set(f.length*.24,1,f.width*.13);
-    }
+    crown.plan=chamferPlan(crown.x,0,crown.length,crown.width,1.1);
+    mesh(g,ringSolid([{y:S.deckY,points:base},{y:f.bottom,points:base},{y:f.top,points:crown.plan}]).geometry,M.grey);
+    profile.finishFunnel(g,M,f,crown);
   }
 }
 function conventionalFittings(g,M,S,profile){
   const bridge=S.houses[1],hangar=hangarOf(S),mast=S.mast;
-  angularFunnels(g,M,S,profile.rake);
+  angularFunnels(g,M,S,profile);
   const lower=mast.height*profile.lowerMast;
   mesh(g,ringSolid([
     {y:mast.y,points:chamferPlan(mast.x,0,mast.width*1.63,mast.width*1.34,.9)},
