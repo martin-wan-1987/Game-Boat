@@ -5,7 +5,7 @@ import {ringSolid,chamferPlan} from './solid.js';
 import {liaoningIsland,liaoningGalleries,liaoningDeck} from './liaoning.js';
 import {Periscope} from './submarine.js';
 import {createHullLoft} from './hull-loft.js';
-import {modelLabel,latticeMast} from './model-fittings.js';
+import {modelLabel,latticeMast,glazedWheelhouse,foreProfile,foreWindows,facePanel} from './model-fittings.js';
 const TAU=2*Math.PI;
 // Rounded fairings share one cross-section convention along the ship's X axis.
 // Each station supplies X, centre height, vertical radius and transverse radius.
@@ -19,39 +19,9 @@ function fairing(g,material,z,stations,segments=24){
   return mesh(g,ringSolid(rings).geometry.rotateZ(-Math.PI/2),material);
 }
 function houbeiWheelhouse(g,M,S){
-  const bridge=S.houses[1], [base,roof]=bridge.rings;
-  const sillY=roof.y-1.38, t=(sillY-base.y)/(roof.y-base.y);
-  const sill={y:sillY,points:base.points.map(([x,z],i)=>[
-    THREE.MathUtils.lerp(x,roof.points[i][0],t),THREE.MathUtils.lerp(z,roof.points[i][1],t),
-  ])};
-  const eaves=chamferPlan(bridge.x+.08,bridge.z,bridge.l1+.9,bridge.w1+.8,bridge.corner);
-  const head={y:roof.y-.20,points:eaves};
-  mesh(g,ringSolid([sill,head,{y:roof.y+.035,points:eaves}]).geometry,M.grey);
-
-  foreWindows(g,M.glass,foreProfile(sill,bridge.x),foreProfile(head,bridge.x));
-}
-// Follow the two shoulders and the forward face of a chamfered house.
-function foreProfile(ring,endX){
-  const [a,b,c,d]=ring.points;
-  return [[endX,a[1]],a,b,c,d,[endX,d[1]]].map(([x,z])=>new THREE.Vector3(x,ring.y,z));
-}
-function facePanel(g,material,upperLeft,upperRight,lowerLeft,lowerRight){
-  const pane=new THREE.PlaneGeometry(1,1);
-  [upperLeft,upperRight,lowerLeft,lowerRight].forEach((p,i)=>pane.attributes.position.setXYZ(i,p.x,p.y,p.z));
-  pane.computeVertexNormals();mesh(g,pane,material);
-}
-function foreWindows(g,glass,bottom,top){
-  for(let i=0;i<top.length-1;i++){
-    const edge=top[i+1].clone().sub(top[i]);
-    const bays=Math.max(1,Math.round(edge.length()/1.45));
-    const outset=new THREE.Vector3(-edge.z,0,edge.x).normalize().multiplyScalar(.025);
-    const onPane=(u,v)=>bottom[i].clone().lerp(bottom[i+1],u)
-      .lerp(top[i].clone().lerp(top[i+1],u),v).add(outset);
-    for(let bay=0;bay<bays;bay++){
-      const left=(bay+.06)/bays,right=(bay+.94)/bays;
-      facePanel(g,glass,onPane(left,.94),onPane(right,.94),onPane(left,.08),onPane(right,.08));
-    }
-  }
+  const h=S.houses[1];
+  const eaves=chamferPlan(h.x+.08,h.z,h.l1+.9,h.w1+.8,h.corner);
+  glazedWheelhouse(g,M,h,{eaves,sillDepth:1.38,endX:h.x});
 }
 function houbeiDetails(g,M,S){
   for(const side of [-1,1]){

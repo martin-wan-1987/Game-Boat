@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {mesh,box,tube,rail} from './naval-vessels.js';
+import {ringSolid} from './solid.js';
 import {bakeStatic} from './mesh-bake.js';
 export function modelLabel(g,text,x,y,z,width,height,rotation=0,colour='#dce0d9'){
   const canvas=document.createElement('canvas');canvas.width=2048;canvas.height=512;
@@ -48,4 +49,39 @@ export function funnel(g,M,{x,z=0,bottom,top,length,width}){
 export function gallery(g,M,{x,y,z,length,width=2}){
   box(g,M.grey,x,y-.13,z,length,.26,width);rail(g,M.steel,[[x-length/2,z-width/2],[x+length/2,z-width/2],[x+length/2,z+width/2],[x-length/2,z+width/2]],y);
   for(let xx=x-length/2+2;xx<x+length/2;xx+=4)tube(g,M.steel,[xx,y-2,z],[xx,y-.15,z+width/2],.10);
+}
+
+export function glazedWheelhouse(g,M,bridge,{eaves,sillDepth,endX}){
+  const [base,roof]=bridge.rings;
+  const sillY=roof.y-sillDepth, t=(sillY-base.y)/(roof.y-base.y);
+  const sill={y:sillY,points:base.points.map(([x,z],i)=>[
+    THREE.MathUtils.lerp(x,roof.points[i][0],t),THREE.MathUtils.lerp(z,roof.points[i][1],t),
+  ])};
+  const head={y:roof.y-.20,points:eaves};
+  mesh(g,ringSolid([sill,head,{y:roof.y+.035,points:eaves}]).geometry,M.grey);
+
+  foreWindows(g,M.glass,foreProfile(sill,endX),foreProfile(head,endX));
+}
+// Follow the two shoulders and the forward face of a chamfered house.
+export function foreProfile(ring,endX){
+  const [a,b,c,d]=ring.points;
+  return [[endX,a[1]],a,b,c,d,[endX,d[1]]].map(([x,z])=>new THREE.Vector3(x,ring.y,z));
+}
+export function facePanel(g,material,upperLeft,upperRight,lowerLeft,lowerRight){
+  const pane=new THREE.PlaneGeometry(1,1);
+  [upperLeft,upperRight,lowerLeft,lowerRight].forEach((p,i)=>pane.attributes.position.setXYZ(i,p.x,p.y,p.z));
+  pane.computeVertexNormals();mesh(g,pane,material);
+}
+export function foreWindows(g,glass,bottom,top){
+  for(let i=0;i<top.length-1;i++){
+    const edge=top[i+1].clone().sub(top[i]);
+    const bays=Math.max(1,Math.round(edge.length()/1.45));
+    const outset=new THREE.Vector3(-edge.z,0,edge.x).normalize().multiplyScalar(.025);
+    const onPane=(u,v)=>bottom[i].clone().lerp(bottom[i+1],u)
+      .lerp(top[i].clone().lerp(top[i+1],u),v).add(outset);
+    for(let bay=0;bay<bays;bay++){
+      const left=(bay+.06)/bays,right=(bay+.94)/bays;
+      facePanel(g,glass,onPane(left,.94),onPane(right,.94),onPane(left,.08),onPane(right,.08));
+    }
+  }
 }

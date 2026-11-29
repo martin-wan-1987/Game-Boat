@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import {createNavalVessel,mesh,box,tube} from './naval-vessels.js';
-import {latticeMast,vlsBank,liferafts} from './model-fittings.js';
+import {latticeMast,vlsBank,liferafts,glazedWheelhouse} from './model-fittings.js';
 import {ringSolid,chamferPlan} from './solid.js';
 
 const profiles={
-  sejong:{doors:[.43,.43],wing:1.5,rake:.17,lowerMast:.22,finishFunnel:sejongFunnel},
-  type052d:{doors:[.73],wing:.82,rake:.12,lowerMast:.53,finishFunnel:lowFunnelCap},
-  zumwalt:{doors:[.58,.21],wing:0},
+  sejong:{doors:[.43,.43],wing:1.5,glazing:bridgeGlazing,rake:.17,lowerMast:.22,finishFunnel:sejongFunnel},
+  type052d:{doors:[.73],glazing:kunmingWheelhouse,rake:.12,lowerMast:.53,finishFunnel:lowFunnelCap},
+  zumwalt:{doors:[.58,.21],wing:0,glazing:bridgeGlazing},
 };
 const span=(h,y,bottom,top)=>THREE.MathUtils.lerp(h[bottom],h[top],(y-h.y0)/(h.y1-h.y0));
 const widthAt=(h,y)=>span(h,y,'w0','w1');
@@ -19,6 +19,13 @@ function sternPanel(g,material,h,y,z,height,width,offset){
 function sidePanel(g,material,h,side,x,y,length,height,offset){
   const z=side*(widthAt(h,y)/2+offset);
   box(g,material,x,y,z,length,height,.10).rotation.x=-side*Math.atan2(h.w0-h.w1,2*(h.y1-h.y0));
+}
+function kunmingWheelhouse(g,M,S){
+  const h=S.houses[1];
+  // The brow projects over the sloping bridge wall. Glass turns across both
+  // forward chamfers, then ends partway down each side of the wheelhouse.
+  const eaves=chamferPlan(h.x+.38,h.z,h.l1+2.1,h.w1+2.1,h.corner+1.15);
+  glazedWheelhouse(g,M,h,{eaves,sillDepth:1.86,endX:h.x+h.l1*.19});
 }
 function bridgeGlazing(g,M,S){
   const bridge=S.houses[1],profile=profiles[S.id],y=bridge.y1-.94;
@@ -150,4 +157,4 @@ function decorate(g,M,S){
   if(!S.mast)enclosedFittings(g,M,S);
   return {spin};
 }
-export const createModernWarship=(spec,options)=>createNavalVessel(spec,{...options,glazing:bridgeGlazing,decorate});
+export const createModernWarship=(spec,options)=>createNavalVessel(spec,{...options,glazing:profiles[spec.id].glazing,decorate});
