@@ -72,6 +72,38 @@ function houbeiDetails(g,M,S){
   }
   return {spin};
 }
+function spiritIntakes(g,enamel,lining){
+  const canvas=document.createElement('canvas');canvas.width=512;canvas.height=128;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#a42624';ctx.font='italic 900 104px Arial';
+  ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('FOSSEYS',256,66,482);
+  const paint=enamel.clone();
+  paint.map=new THREE.CanvasTexture(canvas);paint.map.colorSpace=THREE.SRGBColorSpace;
+  paint.map.anisotropy=8;
+
+  // The shell rolls around the lip and returns into the dark throat.
+  // Both sweeps meet on the same ring. The paint follows the outer flank.
+  const lip=[.14,.86];
+  const shell=[[-3.00,0],[-2.78,.53],[-2.37,.76],[-1.65,.93],[-.34,1],
+    [-.04,1],[.095,.975],[.16,.925],lip];
+  const throat=[lip,[0,.82],[-.11,.77],[-.14,0]];
+  const rounded=v=>Math.sign(v)*Math.pow(Math.abs(v),.60);
+  for(const side of [-1,1])for(const [material,profile] of [[paint,shell],[lining,throat]]){
+    const geometry=new THREE.LatheGeometry(profile.map(([x,r])=>new THREE.Vector2(r,x)),24);
+    const {position,uv}=geometry.attributes;
+    for(let i=0;i<position.count;i++){
+      const x=position.getY(i),radius=Math.hypot(position.getX(i),position.getZ(i));
+      const angle=TAU*(uv.getX(i)-.5),rise=(x+3)/3.16;
+      const y=1.28+.27*rise-side*.55*radius*rounded(Math.sin(angle));
+      const z=side*(.35+.48*rise+.35*radius*rounded(Math.cos(angle)));
+      position.setXYZ(i,x,y,z);
+      uv.setXY(i,.5+side*(x+1.36)/2.25,.5-side*1.55*rounded(Math.sin(angle/2)));
+    }
+    geometry.computeVertexNormals();
+    mesh(g,geometry,material);
+  }
+}
 function spiritDetails(g,M,S){
   M.hull.map=M.port.map=null;M.hull.color.set(0xece9dd);M.port.color.copy(M.hull.color);
   M.grey.map=null;M.grey.color.set(0xe7e4d9);
@@ -83,13 +115,9 @@ function spiritDetails(g,M,S){
     fairing(g,enamel,z,[[-1.93,.66,.09,.22],[-1.4,.76,.16,.32],[.42,.81,.21,.35],[1.95,.77,.15,.29],[3.50,.70,.055,.13],[3.87,.65,.018,.022]]);
     tube(g,trim,[-1.4,.8,z+side*.315],[.42,.82,z+side*.35],.018);
     tube(g,trim,[.42,.82,z+side*.35],[1.95,.77,z+side*.29],.018);
-    // The two intakes face forward alongside the cockpit.
-    const intakeZ=side*.49;
-    fairing(g,enamel,intakeZ,[[-2.65,1.19,.27,.16],[-1.68,1.39,.44,.3],[-.48,1.41,.48,.34],[-.20,1.44,.46,.33]]);
-    const mouth=mesh(g,new THREE.CircleGeometry(1,28),M.rubber,-.192,1.44,intakeZ);
-    mouth.rotation.y=Math.PI/2;mouth.scale.set(.27,.385,1);
     modelLabel(g,S.number,.30,.88,side*1.34,2.6,.26,side<0?Math.PI:0,'#283951');
   }
+  spiritIntakes(g,enamel,M.rubber);
   fairing(g,enamel,0,[[-3.76,1.16,.30,.36],[-2.8,1.25,.49,.6],[-1.27,1.27,.58,.68],[-.22,1.22,.51,.5]]);
   const exhaust=mesh(g,new THREE.TorusGeometry(.267,.047,8,28),M.steel,-3.775,1.16,0);
   exhaust.rotation.y=Math.PI/2;
