@@ -3,6 +3,7 @@
  * All deck and island coordinates live in carrier-layout.js.
  */
 import * as THREE from 'three';
+import { orientDeckText } from './flight-deck.js';
 import { createHullLoft } from './hull-loft.js';
 import { buildPropulsion } from './propulsion.js';
 import { bakeStatic } from './mesh-bake.js';
@@ -371,7 +372,8 @@ function makeDeckTexture() {
       // Yellow denotes the short launch/deflector safety zone. The full-length
       // four-lane yellow corridors in the old texture were not in the photos.
       for (const side of [-1,1]) line([start[0]-t[0]*8+n[0]*side*6,start[1]-t[1]*8+n[1]*side*6],[start[0]+t[0]*6+n[0]*side*6,start[1]+t[1]*6+n[1]*side*6],0.2,'#cbb15a',[1.2,1.2]);
-      g.font=`bold ${scale*1.7}px Arial`;g.fillStyle='#deded2';g.textAlign='center';g.fillText(String(index+1),px(start[0]-13),pz(start[1]));
+      g.save();orientDeckText(g,px(start[0]-13),pz(start[1]));
+      g.font=`bold ${scale*1.7}px Arial`;g.fillStyle='#deded2';g.textAlign='center';g.fillText(String(index+1),0,0);g.restore();
     });
     for (const e of LAYOUT.elevators) {
       rect(e.x,e.z,e.length,e.width,'#42484a');
@@ -379,8 +381,8 @@ function makeDeckTexture() {
       g.strokeRect(px(e.x-e.length/2),pz(e.z+e.width/2),e.length/SHIP.length*w,e.width*scale);
       line([e.x-e.length/2,e.z],[e.x+e.length/2,e.z],0.07,'#24282b');
     }
-    // 65 is aligned to read from the bow, as on the real carrier.
-    g.save();g.translate(px(143),pz(0));g.rotate(-Math.PI/2);
+    // The bow number and deck stations share a reading direction.
+    g.save();orientDeckText(g,px(143),pz(0));
     g.font=`900 ${scale*13}px Arial`;g.strokeStyle='#dfdfd4';g.lineWidth=scale*0.4;
     g.fillStyle='#373c3e';g.textAlign='center';g.textBaseline='middle';
     g.strokeText(SHIP.number,0,0);g.fillText(SHIP.number,0,0);g.restore();

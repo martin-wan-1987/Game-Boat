@@ -146,7 +146,7 @@ export function setCandidateState({state,ship}){
       }
       if(state==='city-impact')g.step(g.city.status.secondsToImpact+.1);
       if(state==='city-pause')document.getElementById('cityPause').click();
-      g.refreshCityHUD();
+      g.screens.updateCity(g.city.status,g.paused);
       return;
     }
     if(g.mode==='city')document.getElementById('cityExit').click();
@@ -288,7 +288,7 @@ async function touchAudit(page,tiers,ships,output){
     }catch(error){action.outcome='error';action.error=String(error);throw error;}
     finally{await appendFile(output+'mobile-touch-actions.jsonl',JSON.stringify(action)+'\n');}
   };
-  const flush=()=>page.evaluate(()=>{const g=__game;if(g.mode==='city'){g.refreshCityHUD();return;}g.input.walkMode=g.rig.mode==='walk';g.hud.update(.16,g.hudState());g.combatHUD.update(g.combat);});
+  const flush=()=>page.evaluate(()=>{const g=__game;if(g.mode==='city'){g.screens.updateCity(g.city.status,g.paused);return;}g.input.walkMode=g.rig.mode==='walk';g.hud.update(.16,g.hudState());g.combatHUD.update(g.combat);});
   const point=selector=>page.evaluate(selector=>{
     const el=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');if(!el)throw new Error('Missing current-candidate control: '+selector);
     el.scrollIntoView({block:'center',inline:'nearest'});const r=el.getBoundingClientRect();

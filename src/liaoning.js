@@ -3,69 +3,10 @@ import {mesh,box,tube,rail} from './naval-vessels.js';
 import {ringSolid,chamferPlan} from './solid.js';
 import {deckHeightAt} from './deck-surface.js';
 import {bakeStatic} from './mesh-bake.js';
-
-const lifts=[{x:-87,length:20,width:13},{x:10,length:20,width:13}];
-const landing={stern:[-154,4],bow:[61,-25],halfWidth:10.5};
-const landingZ=x=>landing.stern[1]+(landing.bow[1]-landing.stern[1])*(x-landing.stern[0])/(landing.bow[0]-landing.stern[0]);
+import {flightDeckEquipment} from './nuclear-carriers.js';
 
 function plate(group,material,bottom,top,y0,y1) {
   mesh(group,ringSolid([{y:y0,points:bottom},{y:y1,points:top}]).geometry,material);
-}
-
-// Draw directly on the deck's UV atlas so paint follows the ski jump and
-// remains continuous across the join with the level flight deck.
-function paintDeck(material,S) {
-  const canvas=material.map.image,ctx=canvas.getContext('2d');
-  ctx.save();
-  ctx.setTransform(canvas.width/S.length,0,0,-canvas.height/(2*S.deckHalfWidth),canvas.width/2,canvas.height/2);
-  const path=(points,close=false)=>{
-    ctx.beginPath();
-    ctx.moveTo(...points[0]);
-    for(const p of points.slice(1))ctx.lineTo(...p);
-    if(close)ctx.closePath();
-  };
-  const line=(points,color,width,dash=[])=>{
-    path(points);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.setLineDash(dash);ctx.stroke();
-  };
-  const white='#e3e2d5',yellow='#e0b955';
-  const edges=offset=>[landing.stern,landing.bow].map(([x,z])=>[x,z+offset]);
-  const runway=[...edges(-landing.halfWidth),...edges(landing.halfWidth).reverse()];
-  path(runway,true);ctx.fillStyle='rgba(25,30,35,.26)';ctx.fill();
-  for(const sign of [-1,1]){
-    const boundary=edges(sign*landing.halfWidth);
-    line(boundary,white,.42);
-    line(edges(sign*(landing.halfWidth-.92)),white,.8,[3.2,1.7]);
-  }
-  line(edges(0),yellow,.38);
-  for(const x of [-146,-141,-136]) {
-    line([[x,landingZ(x)-8.7],[x,landingZ(x)-3.5]],white,.62);
-    line([[x,landingZ(x)+3.5],[x,landingZ(x)+8.7]],white,.62);
-  }
-  for(const [x,z] of [[-66,-21],[24,13]]){
-    const route=[[x,z],[S.length/2,0]];
-    line(route,yellow,.35);
-    line([[x-2,z-4.5],[x-2,z+4.5]],white,.48);
-    for(const side of [-1,1])line([[x-7,z+side*4.5],[x+5,z+side*4.5]],white,.33,[1.4,1.1]);
-  }
-  for(const e of lifts) {
-    const outside=S.deckHalfWidthAt(e.x,1)-.6;
-    ctx.fillStyle='#4d5659';ctx.fillRect(e.x-e.length/2,outside-e.width,e.length,e.width);
-    line([[e.x-e.length/2,outside],[e.x-e.length/2,outside-e.width],[e.x+e.length/2,outside-e.width],[e.x+e.length/2,outside]],yellow,.3);
-  }
-  for(let x=-125;x<=60;x+=14){
-    const z=S.deckHalfWidthAt(x,1)-4;
-    line([[x-2,z],[x+2,z]],'#b1b4a9',.15);
-    line([[x,z-1.6],[x,z+1.6]],'#b1b4a9',.15);
-  }
-  for(let x=-147;x<150;x+=5.6)for(let z=-36;z<35;z+=4.4){
-    ctx.fillStyle='rgba(210,209,193,.35)';ctx.fillRect(x,z,.16,.16);
-  }
-  const border=S.deckOutline.map(([x,z])=>[x*.994,z*.966]);
-  line([...border,border[0]],white,.36);
-  ctx.translate(134,.5);ctx.rotate(Math.PI/2);
-  ctx.setLineDash([]);ctx.font='bold 11px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
-  ctx.strokeStyle=white;ctx.lineWidth=.36;ctx.strokeText(S.number,0,0);
-  ctx.restore();material.map.needsUpdate=true;
 }
 
 function ribbon(group,material,S,pairs,reverse=false) {
@@ -178,7 +119,7 @@ export function liaoningIsland(g,M,S) {
 }
 
 export function liaoningDeck(g,M,S) {
-  paintDeck(M.deck,S);
+  flightDeckEquipment(g,M,S);
   const end=S.length/2;
   const xs=[...new Set([S.ramp.start,...S.deckOutline.map(p=>p[0]).filter(x=>x>S.ramp.start),...Array.from({length:41},(_,i)=>S.ramp.start+(end-S.ramp.start)*i/40)])].sort((a,b)=>a-b);
   const at=(x,side)=>[x,deckHeightAt(S,x),side*S.deckHalfWidthAt(x,side)];
@@ -191,10 +132,6 @@ export function liaoningDeck(g,M,S) {
     }
   }
   ribbon(g,M.grey,S,[-1,1].map(side=>{const p=at(end,side);return [[end,S.deckY,p[2]],p];}));
-  for(const x of [-111,-102,-93,-84]){
-    const z=landingZ(x),r=landing.halfWidth+1.6;
-    tube(g,M.steel,[x-1.65,S.deckY+.075,z-r],[x+1.65,S.deckY+.075,z+r],.057);
-  }
   // Shallow recessed embarkation galleries and capsule rafts below the lip.
   for(const side of [-1,1])for(const x of [-118,-103,-53,-38,40,56,72]){
     const z=side*(S.deckHalfWidthAt(x,side)-.15),y=S.hullTopY-.55;

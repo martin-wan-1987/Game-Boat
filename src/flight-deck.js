@@ -9,6 +9,10 @@ export function flightWires(operations){
   return operations.wires.map(d=>[-1,1].map(side=>[f.start[0]+f.tangent[0]*d+f.normal[0]*side*f.width/2,
     f.start[1]+f.tangent[1]*d+f.normal[1]*side*f.width/2]));
 }
+// Read facing the bow: glyph right is starboard (-atlas Y), down is aft (-atlas X).
+export function orientDeckText(ctx,x,y){
+  ctx.transform(0,-1,-1,0,x,y);
+}
 export function drawFlightDeck(ctx,S,w,h){
   const operations=S.flightOperations;if(!operations)return;
   const px=x=>(.5+x/S.length)*w,pz=z=>(.5-z/(S.deckHalfWidth*2))*h;
@@ -39,6 +43,6 @@ export function drawFlightDeck(ctx,S,w,h){
     const z=S.deckHalfWidthAt(x,1)-5;
     line([x-8,z-3],[x+8,z-3],'#dbd9c8',.16);line([x-8,z+3],[x+8,z+3],'#dbd9c8',.16);
   }
-  ctx.save();ctx.translate(px(S.length*.34),pz(0));ctx.rotate(-Math.PI/2);ctx.fillStyle='#dedecf';
+  ctx.save();orientDeckText(ctx,px(S.length*.34),pz(0));ctx.fillStyle='#dedecf';
   ctx.font=`bold ${Math.min(w/S.length*9,h*.14)}px Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(S.number,0,0);ctx.restore();
 }
