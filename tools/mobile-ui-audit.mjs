@@ -5,7 +5,7 @@
 import { writeFile, readFile, mkdir, readdir, appendFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import {FLEET} from '../src/fleet.js';
+import {FLEET,COMBAT_FLEET} from '../src/fleet.js';
 import {TSUNAMI_TIERS} from '../src/tsunami.js';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sizes = [[320,568],[375,667],[414,736],[375,812],[414,896],[360,780],[390,844],[393,852],[430,932],[402,874],[440,956],[360,640],[360,800],[412,915],[344,882],[673,841]];
@@ -24,7 +24,7 @@ export const mobileVariants = sizes.flatMap(([width,height]) => [
   {name:'synthetic-android-hole',width:412,height:915,screenOrientation:portrait,insets:{top:32,right:10,bottom:26,left:8},holes:[{left:298,top:38,right:328,bottom:68}],source:'Synthetic internal occlusion and edge insets, not a device measurement'},
 ]);
 async function sourceHashes() {
-  const files=['index.html','tools/mobile-ui-audit.mjs',...(await readdir(root+'src')).filter(f=>f.endsWith('.js')).map(f=>'src/'+f)];
+  const files=['index.html','package-lock.json','assets/loading-bg.png','assets/lobby-bg.png','tools/mobile-ui-audit.mjs',...(await readdir(root+'src')).filter(f=>f.endsWith('.js')).map(f=>'src/'+f)];
   return Object.fromEntries(await Promise.all(files.sort().map(async file => [file,createHash('sha256').update(await readFile(root+file)).digest('hex')])));
 }
 const sameHashes=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -44,7 +44,7 @@ async function applySurface(page, variant) {
 /** Test every displayed control and every reachable scrolled control at its
  * actual browser coordinates. A scroll changes the tested view, not the bounds.
  */
-function measureCandidate() {
+export function measureCandidate() {
   const boundary=window.__viewport,S={...boundary.rect},surface=boundary.surface;
   const V={left:0,top:0,right:innerWidth,bottom:innerHeight};
   const outer={left:surface.left+surface.insets.left,top:surface.top+surface.insets.top,right:surface.left+surface.width-surface.insets.right,bottom:surface.top+surface.height-surface.insets.bottom};
@@ -70,7 +70,7 @@ function measureCandidate() {
   const failures=[],controls=[],textBounds=[],gaps=[],testedViews=[];
   const record=(type,detail)=>failures.push({type,...detail});
   if(!inside(S,outer)||surface.occlusions.some(h=>intersects(S,h)))record('invalid-runtime-safe-rectangle',{safe:S,outer});
-  const layoutRoot=document.querySelector('.screen:not(.hidden)')||document.getElementById('hud'),layoutBounds=rect(layoutRoot);
+  const layoutRoot=document.querySelector('.screen:not(.hidden)')||[document.getElementById('cityHud'),document.getElementById('hud')].find(visible),layoutBounds=rect(layoutRoot);
   if(['left','right','top','bottom'].some(k=>Math.abs(S[k]-layoutBounds[k])>.2))record('layout-boundary-diverges',{safe:S,layoutBounds});
   const all=[...document.querySelectorAll(selector)].filter(visible);
   const activeAt=(x,y)=>document.elementFromPoint(x,y)?.closest(selector);
@@ -110,7 +110,7 @@ function measureCandidate() {
   }
   // Real text line boxes, including dynamic labels, numbers and all existing
   // screen copy. Text in scrolling dialogs must be reachable as well.
-  const textSelector='#inst .row .k,#inst .row .v,#shipStatusLabel,#alert .a1,#alert .a2,#dmg .hlbl,#dmgState,#help .kk span,#help .note,#help h3,#anchorStatus,#thrPct,#thrOrder,.touch-note,.screen:not(.hidden) .title,.screen:not(.hidden) .sub,.screen:not(.hidden) h1,.screen:not(.hidden) h2,.screen:not(.hidden) h3,.screen:not(.hidden) p,.screen:not(.hidden) .stat,.screen:not(.hidden) .tag,.screen:not(.hidden) .tip,.screen:not(.hidden) .barmeta span,.screen:not(.hidden) .rgrid .k,.screen:not(.hidden) .rgrid .v,.screen:not(.hidden) .rbig,#pause.on h2,button,.btn';
+  const textSelector='#cityHud p,#cityHud h1,#cityHud h2,#cityHud h3,#cityHud dt,#cityHud dd,#cityForecast,#cityStatus,#inst .row .k,#inst .row .v,#shipStatusLabel,#alert .a1,#alert .a2,#dmg .hlbl,#dmgState,#help .kk span,#help .note,#help h3,#anchorStatus,#thrPct,#thrOrder,.touch-note,.screen:not(.hidden) .title,.screen:not(.hidden) .sub,.screen:not(.hidden) h1,.screen:not(.hidden) h2,.screen:not(.hidden) h3,.screen:not(.hidden) p,.screen:not(.hidden) .stat,.screen:not(.hidden) .tag,.screen:not(.hidden) .tip,.screen:not(.hidden) .barmeta span,.screen:not(.hidden) .rgrid .k,.screen:not(.hidden) .rgrid .v,.screen:not(.hidden) .rbig,#pause.on h2,#combatStatus .hp-row,#combatMapPanel .combat-readout,#weaponsPanel .combat-readout,button,.btn';
   const initialText=[];
   for(const el of document.querySelectorAll(textSelector)){
     if(!visible(el)||!el.textContent.trim())continue;
@@ -135,27 +135,57 @@ function measureCandidate() {
   for(const p of forbiddenHits)if(p.hit)record('forbidden-area-hits-action',p);
   return {viewport:{width:innerWidth,height:innerHeight,visualScale:visualViewport?.scale},surface,safe:S,layoutBounds,controls,textBounds,gaps,forbiddenHits,testedViews,failures:[...new Map(failures.map(f=>[JSON.stringify(f),f])).values()]};
 }
-function setCandidateState({state,ship}){
-    const g=__game;g.running=false;g.paused=false;g.showHelp=false;
-    if(g.vessel.id!==ship)g.selectVessel(ship);else g.resetScenario();
-    g.mode=state==='mode-random'||state.startsWith('random-')||state.startsWith('meteor-')?'random':'free';
+export function setCandidateState({state,ship}){
+    const g=__game;
+    if(state.startsWith('city-')){
+      g.startGame('city');
+      if(state==='city-build'){
+        document.getElementById('cityNext').click();
+        const {maxLevel,level,supplies}=g.city.status;
+        for(let n=0;n<Math.min(maxLevel-level,supplies);n++)document.getElementById('cityReinforce').click();
+      }
+      if(state==='city-impact')g.step(g.city.status.secondsToImpact+.1);
+      if(state==='city-pause')document.getElementById('cityPause').click();
+      g.refreshCityHUD();
+      return;
+    }
+    if(g.mode==='city')document.getElementById('cityExit').click();
+    g.running=false;g.paused=false;g.showHelp=false;
+    if(g.vessel.id!==ship)g.selectVessel(ship);else g.resetScenario({battle:false});
+    g.mode=state.startsWith('combat-')||state==='mode-combat'?'combat':state==='mode-random'||state.startsWith('random-')||state.startsWith('meteor-')?'random':'free';
     g.manualNight=state.startsWith('night-');g.screens.setMode(g.mode);
     g.skySys.setStorm(.42,g.mode==='random'||g.manualNight?1:0);g.meteors.reset();
     g.input.release();g.setCamera(state==='walk'?'walk':'orbit');g.input.walkMode=g.rig.mode==='walk';
-    g.screens.hideAll();g.hud.show(!['loading','loading-ready','lobby','mode','open-sea','mode-random','coming-soon','result'].includes(state));g.cockpit.show(false);
-    // resetScenario above owns the complete current-candidate reset.
+    if(state==='walk')g.rig.walkYaw=g.rig.walkPitch=0;
+    const screens={loading:'loading','loading-ready':'loading',lobby:'lobby',mode:'mode','open-sea':'mode','mode-random':'mode','mode-combat':'mode','combat-method':'combat','combat-lobby':'combatLobby'};
+    const screen=screens[state];
+    g.screens.hideAll();g.hud.show(!screen&&state!=='result');g.cockpit.show(false);
     const requestedPanel=state.split('-').at(-1);
-    const panel=['helm','weapons','waves','cameras','stats'].includes(requestedPanel)?requestedPanel:state.startsWith('wave:')?'waves':'helm';
+    const panel=['helm','weapons','map','waves','cameras','stats'].includes(requestedPanel)?requestedPanel:state.startsWith('wave:')?'waves':'helm';
     document.getElementById('hud').dataset.panel=panel;
     for(const b of document.querySelectorAll('button[data-panel]'))b.setAttribute('aria-pressed',String(b.dataset.panel===panel));
-    if(['loading','loading-ready','lobby','mode','open-sea','mode-random','coming-soon'].includes(state)){
-      g.screens.show(state.startsWith('loading')?'loading':['mode','open-sea','mode-random','coming-soon'].includes(state)?'mode':state);
+    if(screen){
+      g.screens.show(screen);
       if(state==='open-sea'||state==='mode-random')g.screens.setModeStage('open');
-      if(state==='coming-soon')g.screens.setModeStage('city');
       g.screens.enableEnter(state==='loading-ready');
       if(state==='loading')g.screens.setProgress(57,'装配海洋交互特效');
     } else if(state==='result')g.screens.showResult({title:'舰 体 倾 覆',sub:'大量进水导致储备浮力耗尽，舰体缓慢下沉。',roll:179.9,pitch:89.9,wave:100,time:9999});
     else {
+      if(state.startsWith('combat-')){
+        const random=Math.random;try{Math.random=()=>.99;g.resetScenario({battle:true});}finally{Math.random=random;}
+        g.input.setPanel(panel);
+        if(state==='combat-overheated-weapons')g.combat.player.thermal.step(10,true);
+        if(state==='combat-aim-weapons'){g.combat.player.aimYaw=-Math.PI;g.combat.player.aimPitch=.9;}
+        if(state==='combat-map')g.combat.lock(g.combat.player,g.combat.enemy);
+        if(state==='combat-ammo-map'){g.combat.player.missiles=0;g.combat.lock(g.combat.player,g.combat.enemy);}
+        if(state==='combat-damaged-helm'){g.combat.player.damage(g.combat.player.hp-1);g.combat.enemy.damage(g.combat.enemy.hp-1);}
+        if(['combat-victory','combat-defeat','combat-draw'].includes(state)){
+          if(state!=='combat-victory')g.combat.player.damage(g.combat.player.hp);
+          if(state!=='combat-defeat')g.combat.enemy.damage(g.combat.enemy.hp);
+          g.screens.showCombatResult({outcome:state.slice(7),...g.combat});g.hud.show(false);
+        }
+        g.combatHUD.update(g.combat);
+      }
       if(state==='restart'){g.startGame('free');g.running=false;}
       if(state.startsWith('wave:')){g.running=true;g.fireTsunami(state.slice(5));g.running=false;}
       if(state==='overlapping-waves'){
@@ -166,10 +196,10 @@ function setCandidateState({state,ship}){
       if(state.startsWith('anchor-')){g.phys.anchor.drop(g.phys.position);g.phys.anchor.step(state==='anchor-set'?3:1.2);}
       if(state==='guns-port-weapons')g.shipMesh.userData.weapons.setSide(-1);
       if(state==='guns-salvo-weapons')g.shipMesh.userData.weapons.requestSalvo();
-      if(g.vessel.submarine&&state==='submarine-scope-cameras'){const scope=g.shipMesh.userData.periscope;scope.raised=true;scope.extension=1;scope.update(0);g.setCamera('bridge');}
+      if(g.vessel.submarine&&state==='submarine-scope-cameras'){const optic=g.shipMesh.userData.periscope;optic.toggle();optic.update(2.2);g.setCamera('bridge');}
       if(state.startsWith('meteor-'))g.meteors.launch(g.phys,100,g.time);
       if(state.startsWith('grounding-')){g.damage.ground(g.phys,{point:g.phys.position.clone()},g.time-38);g.damage.settleGrounding(g.phys,g.time);}
-      g.paused=state==='pause'||state==='grounding-pause';g.showHelp=state==='help';
+      g.paused=['pause','grounding-pause','combat-pause'].includes(state);g.showHelp=state==='help'||state==='combat-help';
       g.hud.update(.16,g.hudState());
       for(const [id,text] of [['iSpeed',g.vessel.speedUnit==='km/h'?'511.0':'99.9'],['iHdg','359'],['iRoll','179.9°'],['iPitch','89.9°'],['iWave','100.0'],['iRudder','35°']])document.getElementById(id).textContent=text;
       if(state==='stats')document.getElementById('dmgState').textContent='大量进水 · 弃船';
@@ -178,14 +208,14 @@ function setCandidateState({state,ship}){
 }
 async function chooseState(page,state,ship){await page.evaluate(setCandidateState,{state,ship});}
 async function captureCase(page,output,name,result,shots){
-  await page.evaluate(()=>{const g=__game;g.rig.update(0,g.shipMesh,g.field,g.tsunami.dir,0,g.cameraView());g.render();});
+  await page.evaluate(()=>{const g=__game;if(g.mode!=='city')g.rig.update(0,g.shipMesh,g.field,g.tsunami.dir,0,g.cameraView());g.render();});
   await page.screenshot({path:output+name+'.png'});shots.push(name+'.png');
   await page.evaluate(({result})=>{
     const c=document.createElement('canvas');c.id='audit-debug';c.width=innerWidth;c.height=innerHeight;c.style='position:fixed;inset:0;z-index:200;pointer-events:none';document.body.appendChild(c);
     const x=c.getContext('2d'),s=result.safe;x.fillStyle='rgba(255,60,60,.22)';x.fillRect(0,0,innerWidth,s.top);x.fillRect(0,s.bottom,innerWidth,innerHeight-s.bottom);x.fillRect(0,s.top,s.left,s.bottom-s.top);x.fillRect(s.right,s.top,innerWidth-s.right,s.bottom-s.top);
     for(const h of result.surface.occlusions)x.fillRect(h.left,h.top,h.right-h.left,h.bottom-h.top);
     x.strokeStyle='#50ff9b';for(const c of result.controls.filter(c=>!c.scrolled)){const r=c.bounds;x.strokeRect(r.left,r.top,r.width,r.height);}
-    x.font='11px monospace';x.fillStyle='#ff8181';x.fillText('CSS PX / SYNTHETIC SAFE AREA / LIVE HIT BOUNDS',8,12);
+    x.font='11px monospace';x.fillStyle='#ff8181';x.fillText('CSS PX / SAFE AREA / LIVE HIT BOUNDS',8,12);
   },{result});
   await page.screenshot({path:output+name+'-debug.png'});shots.push(name+'-debug.png');
   await page.evaluate(()=>document.getElementById('audit-debug').remove());
@@ -258,7 +288,7 @@ async function touchAudit(page,tiers,ships,output){
     }catch(error){action.outcome='error';action.error=String(error);throw error;}
     finally{await appendFile(output+'mobile-touch-actions.jsonl',JSON.stringify(action)+'\n');}
   };
-  const flush=()=>page.evaluate(()=>{const g=__game;g.input.walkMode=g.rig.mode==='walk';g.hud.update(.16,g.hudState());});
+  const flush=()=>page.evaluate(()=>{const g=__game;if(g.mode==='city'){g.refreshCityHUD();return;}g.input.walkMode=g.rig.mode==='walk';g.hud.update(.16,g.hudState());g.combatHUD.update(g.combat);});
   const point=selector=>page.evaluate(selector=>{
     const el=[...document.querySelectorAll(selector)].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');if(!el)throw new Error('Missing current-candidate control: '+selector);
     el.scrollIntoView({block:'center',inline:'nearest'});const r=el.getBoundingClientRect();
@@ -269,6 +299,11 @@ async function touchAudit(page,tiers,ships,output){
   const tap=async selector=>{await flush();const p=await point(selector);await dispatch('touchStart',[{x:p.x,y:p.y,id:1}]);await dispatch('touchEnd');await flush();taps.push({selector,point:{x:p.x,y:p.y}});};
   const panel=async name=>{await tap(`button[data-panel="${name}"]`);record('panel-'+name,await page.evaluate(name=>document.getElementById('hud').dataset.panel===name,name),{name});};
   const sample=()=>page.evaluate(()=>{const g=__game;return {ship:g.vessel.id,panel:document.getElementById('hud').dataset.panel,mode:g.rig.mode,gameMode:g.mode,night:g.manualNight,nightValue:g.skySys.night,lights:g.shipMesh.userData.searchlights.lamps.map(l=>l.light.intensity),theta:g.rig.theta,phi:g.rig.phi,radius:g.rig.radius,walkX:g.rig.walkX,walkZ:g.rig.walkZ,walkYaw:g.rig.walkYaw,walkRun:g.rig.walkRun,keys:[...g.input.keys],contacts:g.input.contacts.size,throttle:g.input.throttle,rudder:g.input.rudder,paused:g.paused,help:g.showHelp,anchor:g.phys.anchor.phase,tier:g.tsunami.tier?.id,lastTier:g.tsunami.events.at(-1)?.tier.id,waveRequests:g.tsunami.events.length,screen:g.screens.current,time:g.time};});
+  // Partition the same fixed-step simulation across bounded browser commands.
+  // Historical batteries are too large for a ten-second single evaluation.
+  const advance=async seconds=>{
+    for(let remaining=seconds;remaining>1e-10;){const dt=Math.min(.25,remaining);await page.evaluate(dt=>__game.advance(dt),dt);remaining-=dt;}
+  };
   const canvasPoints=()=>page.evaluate(()=>{
     const {rect:r}=window.__viewport,canvas=__game.renderer.domElement,pts=[];
     for(let y=r.top+14;y<r.bottom-14;y+=16)for(let x=r.left+14;x<r.right-14;x+=16)if(document.elementFromPoint(x,y)===canvas)pts.push({x,y});
@@ -300,13 +335,46 @@ async function touchAudit(page,tiers,ships,output){
   await applySurface(page,mobileVariants.find(v=>v.name==='synthetic-island-left'));
   await page.evaluate(()=>{const g=__game;g.running=false;g.hud.show(false);g.screens.show('loading');g.screens.enableEnter();});
   await test('loading-entry',async()=>{await tap('#enterBtn');const s=await sample();record('loading-entry',s.screen==='lobby',s);});
+  await test('city-touch',async()=>{
+    const status=()=>page.evaluate(()=>__game.city.status);
+    await tap('#toMode');await tap('#cityMode');
+    await page.waitForFunction(()=>__game.running&&__game.mode==='city');
+    const entry=await status();
+    record('city-enter',entry.waveCount===0&&entry.secondsToImpact>0&&entry.secondsToImpact<=20,entry);
+    await tap('#cityPrev');const previous=await status();
+    await tap('#cityNext');const restored=await status();
+    record('city-sector-touches',previous.selectedSector===(entry.selectedSector+entry.sectorCount-1)%entry.sectorCount&&restored.selectedSector===entry.selectedSector,{entry,previous,restored});
+    await tap('#cityReinforce');const built=await status();
+    record('city-reinforce-touch',built.level===restored.level+1&&built.supplies===restored.supplies-1&&built.wallHeight>restored.wallHeight,{restored,built});
+    await tap('#cityPause');const paused=await status();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const frozen=await status();
+    record('city-pause-touch',await page.evaluate(()=>__game.paused)&&frozen.secondsToImpact===paused.secondsToImpact&&frozen.waveCount===paused.waveCount,{paused,frozen});
+    await tap('#cityPause');
+    await page.waitForFunction(t=>!__game.paused&&__game.city.status.secondsToImpact<t,paused.secondsToImpact,{timeout:5000});
+    record('city-resume-touch',true,await status());
+    const [look]=await canvasPoints();
+    const before=await page.evaluate(()=>__game.city.yaw);
+    await dispatch('touchStart',[{...look,id:1}]);
+    await dispatch('touchMove',[{x:look.x+20,y:look.y+8,id:1}]);
+    await dispatch('touchEnd');
+    const after=await page.evaluate(()=>__game.city.yaw);
+    record('city-orbit-touch',Math.abs(after-before)>.001,{before,after});
+    await page.waitForFunction(n=>__game.city.status.waveCount>n,entry.waveCount,{timeout:120000});
+    const hit=await status();
+    record('city-live-wave',hit.waveCount>entry.waveCount&&hit.lastOutcome.length>0,hit);
+    await tap('#cityExit');
+    record('city-exit-to-modes',await page.evaluate(()=>__game.screens.current==='mode'&&!__game.running));
+    await tap('#cityMode');const again=await status();
+    record('city-reentry-resets',again.waveCount===0&&again.level===entry.level&&again.supplies===entry.supplies,again);
+    await tap('#cityExit');await tap('#backLobby');
+  });
   for(const ship of ships){
     await test(`${ship}-entry-flow`,async()=>{
       await page.evaluate(()=>{const g=__game;g.running=false;g.paused=false;g.showHelp=false;g.hud.show(false);g.screens.show('lobby');});
-      await tap(`[data-ship="${ship}"]`);const selected=await sample();record(`${ship}-selection`,selected.ship===ship,selected);
+      await tap(`#shipCards [data-ship="${ship}"]`);const selected=await sample();record(`${ship}-selection`,selected.ship===ship,selected);
       await tap('#toMode');record(`${ship}-mode-screen`,(await sample()).screen==='mode',await sample());
-      await tap('#cityMode');record(`${ship}-coming-soon`,await page.evaluate(()=>!document.getElementById('comingSoon').hidden&&document.getElementById('comingSoon').textContent.includes('敬请期待')&&!__game.running));
-      await tap('#backLobby');await tap('#openSeaMode');await tap('[data-mode="free"]');
+      await tap('#openSeaMode');await tap('[data-mode="free"]');
       await page.evaluate(()=>{const g=__game;g.manualNight=false;g.screens.setNight(false,'free');});
       await tap('#nightOption');record(`${ship}-night-option`,(await sample()).night,await sample());
       await tap('#startGame');
@@ -315,7 +383,7 @@ async function touchAudit(page,tiers,ships,output){
     });
     await test(`${ship}-camera-buttons`,async()=>{
       await panel('cameras');
-      for(const mode of await page.evaluate(()=>[...document.querySelectorAll('[data-cam]')].filter(e=>!e.hidden).map(e=>e.dataset.cam))){await tap(`[data-cam="${mode}"]`);const s=await sample();record(`${ship}-camera-${mode}`,s.mode===mode,s);}
+      for(const mode of await page.evaluate(()=>[...document.querySelectorAll('#cams [data-cam]')].filter(b=>!b.hidden).map(b=>b.dataset.cam))){await tap(`[data-cam="${mode}"]`);const s=await sample();record(`${ship}-camera-${mode}`,s.mode===mode,s);}
       await tap('[data-cam="orbit"]');const before=await sample();await tap('[data-input-action="zoom-in"]');const near=await sample();await tap('[data-input-action="zoom-out"]');const far=await sample();
       record(`${ship}-zoom-buttons`,near.radius<before.radius&&far.radius>near.radius,{before:before.radius,near:near.radius,far:far.radius});
     });
@@ -365,7 +433,7 @@ async function touchAudit(page,tiers,ships,output){
       }
       record(`${ship}-weapon-capabilities`,await page.evaluate(()=>document.getElementById('mainFireBtn').hidden===!__game.shipMesh.userData.weapons.hasMain&&document.getElementById('ciwsFireBtn').hidden===!__game.shipMesh.userData.weapons.hasCIWS),capability);
     });
-    if(['yamato','iowa'].includes(ship))await test(`${ship}-broadside-controls`,async()=>{
+    if(await page.evaluate(()=>__game.shipMesh.userData.weapons.hasSalvo))await test(`${ship}-broadside-controls`,async()=>{
       await panel('weapons');
       for(const side of [-1,1]){
         const before=await page.evaluate(()=>__game.shipMesh.userData.weapons.mounts.reduce((n,m)=>n+m.shots,0));
@@ -418,7 +486,8 @@ async function touchAudit(page,tiers,ships,output){
       await dispatch('touchStart',[{x:hold.x,y:hold.y,id:1},{...look,id:2}]);await dispatch('touchMove',[{x:hold.x,y:hold.y,id:1},{x:look.x+20,y:look.y+8,id:2}]);
       await page.waitForFunction(()=>__game.rig.walkVX!==0||__game.rig.walkVZ!==0,undefined,{timeout:5000});
       const during=await sample();await dispatch('touchEnd');await tap('[data-input-action="run"]');const after=await sample();
-      record(`${ship}-walk`,during.keys.includes('w')&&Math.hypot(during.walkX-before.walkX,during.walkZ-before.walkZ)>.001&&Math.abs(during.walkYaw-before.walkYaw)>.01&&after.walkRun!==before.walkRun&&!after.keys.length,{before,during,after});
+      const alignment=await page.evaluate(()=>{const g=__game,r=g.rig,d=g.camera.getWorldDirection(g.camera.position.clone()).applyQuaternion(g.shipMesh.quaternion.clone().invert());return (d.x*r.walkVX+d.z*r.walkVZ)/(Math.hypot(d.x,d.z)*Math.hypot(r.walkVX,r.walkVZ));});
+      record(`${ship}-walk`,during.keys.includes('w')&&Math.hypot(during.walkX-before.walkX,during.walkZ-before.walkZ)>.001&&Math.abs(during.walkYaw-before.walkYaw)>.01&&after.walkRun!==before.walkRun&&!after.keys.length&&alignment>.97,{before,during,after,viewMovementAlignment:alignment});
       await panel('cameras');await tap('[data-cam="orbit"]');await panel('helm');
     });
     await test(`${ship}-pause-help-reset`,async()=>{
@@ -483,6 +552,79 @@ async function touchAudit(page,tiers,ships,output){
       await tap('#btnBackLobby');
     });
   }
+  // Combat uses real CDP touches. Stop wall time only in this deterministic
+  // input suite; advance() still executes the current game and fixed-step physics.
+  for(const ship of COMBAT_FLEET.map(e=>e.spec.id))await test(ship+'-combat-touch',async()=>{
+    await page.evaluate(()=>{const g=__game;g.exitToLobby();g.screens.show('lobby');g.clock.start();});
+    await tap('#toMode');await tap('[data-mode="combat"]');
+    record(ship+'-combat-menu',await page.evaluate(()=>__game.screens.current==='combat'&&document.getElementById('onlineCombat').disabled));
+    await tap('#chooseAI');
+    record(ship+'-combat-military-filter',await page.evaluate(expected=>JSON.stringify([...document.querySelectorAll('#combatShipCards [data-ship]')].map(e=>e.dataset.ship).sort())===JSON.stringify(expected.sort()),COMBAT_FLEET.map(e=>e.spec.id)));
+    await tap('#combatShipCards [data-ship="'+ship+'"]');await tap('#startCombat');
+    await page.evaluate(()=>{const g=__game;g.clock.stop();g._govDone=true;g.input.setPanel('helm');const s=g.combat;s.ai.nextDecision=Infinity;s.ai.command={throttle:.5,rudder:.2,main:false,ciws:false,missile:false};});
+    record(ship+'-combat-start',await page.evaluate(ship=>__game.mode==='combat'&&__game.combat.player.spec.id===ship&&__game.combat.player.hp===__game.combat.player.profile.health&&__game.combat.actors.every(a=>a.entry.mesh.visible),ship));
+    await panel('map');
+    const initial=await page.evaluate(()=>({ammo:__game.combat.player.missiles,disabled:document.getElementById('missileBtn').disabled,lock:!!__game.combat.player.lockedTarget}));
+    await tap('#mapEnemy');
+    record(ship+'-map-lock-touch',await page.evaluate(()=>__game.combat.player.lockedTarget===__game.combat.enemy&&document.getElementById('mapEnemy').getAttribute('aria-pressed')==='true'));
+    if(initial.ammo){
+      await tap('#missileBtn');
+      record(ship+'-missile-touch',initial.disabled&&!initial.lock&&await page.evaluate(ammo=>__game.combat.player.missiles===ammo-1&&__game.combat.player.shots.missile===1,initial.ammo));
+    }
+    if(await page.evaluate(()=>__game.combat.player.profile.mainBarrels||__game.combat.player.profile.ciwsMounts))await panel('weapons');
+    if(await page.evaluate(()=>__game.combat.player.profile.mainBarrels)){
+      const helm=await point('#weaponsPanel [data-hold-key="a"]');await dispatch('touchStart',[{x:helm.x,y:helm.y,id:1}]);
+      await page.click('#mainFireBtn');
+      record(ship+'-main-action-preserves-held-helm',await page.evaluate(()=>__game.input.keys.has('a')));
+      await dispatch('touchCancel');
+      await page.evaluate(()=>{const p=__game.combat.player;if(!p.profile.salvo)p.mainAuto=true;else p.salvoRequested=true;});
+      await advance(3);
+      record(ship+'-main-live-fire',await page.evaluate(()=>__game.combat.player.shots.shell>0));
+      await page.evaluate(()=>{__game.combat.player.mainAuto=false;});
+    }
+    if(await page.evaluate(()=>__game.combat.player.profile.ciwsMounts)){
+      const fire=await point('#ciwsFireBtn'),helm=await point('#weaponsPanel [data-hold-key="d"]');
+      await dispatch('touchStart',[{x:fire.x,y:fire.y,id:1},{x:helm.x,y:helm.y,id:2}]);
+      const before=await page.evaluate(()=>({heading:__game.phys.heading,shots:__game.combat.player.shots.ciws,time:__game.combat.time}));
+      // Simultaneous helm/fire input must survive physical turret training.
+      // A newly selected side-facing mount cannot fire before it is aligned.
+      for(let elapsed=0;elapsed<2;elapsed+=.25){await advance(.25);if(await page.evaluate(shots=>__game.combat.player.shots.ciws>shots,before.shots))break;}
+      const held=await page.evaluate(()=>({keys:[...__game.input.keys],rudder:__game.phys.rudderAngle,heading:__game.phys.heading,shots:__game.combat.player.shots.ciws}));
+      record(ship+'-combat-move-fire',held.keys.includes('v')&&held.keys.includes('d')&&held.rudder>.6&&held.heading>before.heading&&held.shots>before.shots,{before,held});await dispatch('touchCancel');
+      for(const key of ['j','l','i','k']){
+        const p=await point('#ciwsAim [data-hold-key="'+key+'"]');await dispatch('touchStart',[{x:p.x,y:p.y,id:1}]);await page.evaluate(()=>__game.advance(.2));await dispatch('touchEnd');
+      }
+      const p=await point('#ciwsAim [data-hold-key="l"]');await dispatch('touchStart',[{x:p.x,y:p.y,id:1}]);await page.evaluate(()=>__game.advance(.2));await dispatch('touchCancel');
+      record(ship+'-aim-touch',await page.evaluate(()=>__game.combat.player.aimYaw>.1&&!__game.input.keys.size));await tap('[data-input-action="aim-reset"]');
+      record(ship+'-aim-reset-touch',await page.evaluate(()=>__game.combat.player.aimYaw===0&&__game.combat.player.aimPitch===0));
+      // Train back to the reset aim before measuring ten actual firing seconds.
+      await advance(1);
+      await page.evaluate(()=>{__game.combat.player.thermal.reset();});
+      const hot=await point('#ciwsFireBtn');await dispatch('touchStart',[{x:hot.x,y:hot.y,id:1}]);await advance(10.02);
+      const overheated=await page.evaluate(()=>({locked:__game.combat.player.thermal.locked,heat:__game.combat.player.thermal.heat,remaining:__game.combat.player.thermal.remaining,shots:__game.combat.player.shots.ciws,keys:[...__game.input.keys],status:document.getElementById('combatCIWSStatus').textContent,HP:__game.combat.actors.map(a=>a.hp)}));
+      record(ship+'-overheat-touch',overheated.locked&&overheated.keys.includes('v')&&overheated.status.includes('过热'),overheated);
+      await advance(.25);
+      record(ship+'-overheat-blocks-touch-fire',await page.evaluate(shots=>__game.combat.player.thermal.locked&&__game.combat.player.shots.ciws===shots,overheated.shots));await dispatch('touchCancel');
+      await advance(5);record(ship+'-cooldown-recovery',await page.evaluate(()=>!__game.combat.player.thermal.locked));
+    }
+    for(const kind of ['cancel','leave','blur','rotate'])await exerciseRelease(kind,ship+'-combat');
+    await tap('#utility [data-input-action="help"]');
+    const frozen=await page.evaluate(()=>({time:__game.combat.time,ammo:__game.combat.player.missiles}));await page.evaluate(()=>__game.advance(1));
+    record(ship+'-combat-help-freeze',await page.evaluate(old=>__game.showHelp&&__game.combat.time===old.time&&__game.combat.player.missiles===old.ammo,frozen));await tap('#help [data-input-action="help"]');
+    await tap('#utility [data-input-action="pause"]');
+    const at=await page.evaluate(()=>__game.combat.time);await page.evaluate(()=>__game.advance(1));record(ship+'-combat-pause-freeze',await page.evaluate(at=>__game.paused&&__game.combat.time===at,at));
+    await tap('#pause [data-input-action="reset"]');
+    record(ship+'-combat-reset-all',await page.evaluate(()=>{const s=__game.combat;return __game.paused&&s.time===0&&s.player.hp===s.player.profile.health&&s.player.missiles===(s.player.profile.missiles??0)&&!s.player.thermal.locked&&s.player.thermal.heat===0&&!s.player.lockedTarget&&s.projectiles.length===0;}));
+    await tap('#btnResume');
+    for(const outcome of ['victory','defeat','draw']){
+      await page.evaluate(outcome=>{const g=__game;g.startGame('combat');if(outcome!=='victory')g.combat.player.damage(g.combat.player.hp);if(outcome!=='defeat')g.combat.enemy.damage(g.combat.enemy.hp);g.advance(1/60);},outcome);
+      record(ship+'-'+outcome+'-result',await page.evaluate(outcome=>__game.screens.current==='result'&&__game.combat.outcome===outcome&&!__game.running,outcome));
+      await tap('#againBtn');record(ship+'-'+outcome+'-restart',await page.evaluate(()=>__game.screens.current===null&&__game.combat.player.hp===__game.combat.player.profile.health&&__game.combat.time===0));
+    }
+    await tap('#utility [data-input-action="pause"]');await tap('#btnBackLobby');
+    record(ship+'-combat-return-clears',await page.evaluate(()=>!__game.combat&&!__game.battleEffects.group.visible&&Object.values(__game.rivals).every(e=>!e.mesh.visible)&&!__game.input.keys.size&&document.getElementById('combatStatus').hidden));
+    await page.evaluate(()=>__game.clock.start());
+  });
   await page.evaluate(()=>{__game.paused=true;__game.hud.update(.16,__game.hudState());});
   const browserEvents=await page.evaluate(()=>{__auditTouchController.abort();return __auditTouchEvents.events;});
   return {checks,taps,actions,browserEvents,passed:checks.every(c=>c.pass),limitations:['Blur is an explicitly dispatched browser event, not an observed mobile OS app-switch. Physical background/foreground lifecycle remains unverified.','If native rotation cancels the old touch sequence, lever ownership is additionally checked by an explicitly labelled stale PointerEvent replay.']};
@@ -514,16 +656,26 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
   for(const key of ['320x568-portrait:carrier:mode','320x568-portrait:carrier:open-sea','320x568-portrait:carrier:mode-random','320x568-portrait:pilot:night-waves','375x812-portrait:destroyer:night-helm','synthetic-island-left:carrier:meteor-helm','synthetic-island-right:battleship:night-helm','synthetic-android-hole:destroyer:meteor-stats','568x320-landscape-left:carrier:random-waves'])shotCases.add(key);
   for(const key of ['320x568-portrait:yamato:guns-port-weapons','568x320-landscape-left:iowa:guns-salvo-weapons','375x812-portrait:typhoon:submarine-surface-helm','synthetic-island-right:typhoon:submarine-scope-cameras','synthetic-android-hole:spirit:helm'])shotCases.add(key);
   for(const key of ['375x812-portrait:liaoning:helm','synthetic-island-right:liaoning:helm','673x841-portrait:liaoning:walk'])shotCases.add(key);
+  for(const key of ['320x568-portrait:destroyer:combat-method','320x568-portrait:destroyer:combat-lobby','320x568-portrait:destroyer:combat-map','320x568-portrait:iowa:combat-weapons','375x812-portrait:carrier:combat-damaged-helm','synthetic-island-left:yamato:combat-overheated-weapons','synthetic-island-right:typhoon:combat-map','synthetic-android-hole:destroyer:combat-ammo-map','568x320-landscape-left:destroyer:combat-pause','673x841-portrait:liaoning:combat-help','393x852-portrait:iowa:combat-victory','402x874-portrait:yamato:combat-defeat'])shotCases.add(key);
+  for(const key of ['320x568-portrait:icon-of-the-seas:lobby','320x568-portrait:msc-irina:stats','375x812-portrait:ever-fortune:helm','synthetic-island-left:oocl-hong-kong:waves','synthetic-island-right:symphony-of-the-seas:cameras','393x852-portrait:eisenhower:combat-lobby','synthetic-android-hole:type052d:combat-map','568x320-landscape-left:zumwalt:combat-weapons','402x874-portrait:ford:combat-damaged-helm','320x568-portrait:sejong:combat-ammo-map'])shotCases.add(key);
+  const combatShips=COMBAT_FLEET.map(e=>e.spec.id);
+  requiredCoverage.combatShips=await page.evaluate(expected=>JSON.stringify([...document.querySelectorAll('#combatShipCards [data-ship]')].map(e=>e.dataset.ship).sort())===JSON.stringify(expected.sort()),combatShips);
+  states.push('mode-combat','combat-method','combat-lobby','combat-helm','combat-damaged-helm','combat-weapons','combat-aim-weapons','combat-overheated-weapons','combat-map','combat-ammo-map','combat-cameras','combat-stats','combat-pause','combat-help','combat-victory','combat-defeat','combat-draw');
   const plan=[];
   for(const ship of ships){
     const spec=FLEET.find(({spec})=>spec.id===ship).spec;
     for(const state of states){
+      if(state.startsWith('combat-')&&!combatShips.includes(ship))continue;
       if(state.startsWith('guns-')&&!spec.battery?.broadside)continue;
       if(state.startsWith('submarine-')&&!spec.submarine)continue;
       if(state==='weapons'&&!spec.weapons.some(w=>w.type==='ciws'||w.type==='main'&&w.operable!==false))continue;
       plan.push({ship,state});
     }
   }
+  const cityStates=['city-ready','city-build','city-impact','city-pause'];
+  for(const state of cityStates)plan.push({ship:'city',state});
+  states.push(...cityStates);
+  for(const key of ['320x568-portrait:city:city-ready','568x320-landscape-left:city:city-build','synthetic-island-left:city:city-impact','synthetic-island-right:city:city-pause','synthetic-android-hole:city:city-ready','673x841-portrait:city:city-impact','synthetic-island-left:nimitz:helm','synthetic-island-right:ford:helm'])shotCases.add(key);
   const expectedShots=[...shotCases].flatMap(key=>{
     const [viewport,ship,...state]=key.split(':');
     const base=viewport+'-'+ship+'-'+state.join('-');
@@ -532,13 +684,16 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
   const cases=[],shots=[];await writeFile(output+'mobile-layout-cases.jsonl','');
   for(let i=0;i<variants.length;i++){
     const v=variants[i];await applySurface(page,v);
-    const batch=await page.evaluate(({plan,setState,measure})=>{
-      const choose=(0,eval)('('+setState+')'),read=(0,eval)('('+measure+')'),cases=[];
-      for(const {ship,state} of plan){choose({ship,state});cases.push({ship,state,...read()});}
-      return cases;
-    },{plan,setState:setCandidateState.toString(),measure:measureCandidate.toString()});
+    const batch=[];
+    for(let first=0;first<plan.length;first+=50){
+      const group=await page.evaluate(({plan,setState,measure})=>{
+        const choose=(0,eval)('('+setState+')'),read=(0,eval)('('+measure+')');
+        return plan.map(({ship,state})=>{choose({ship,state});return {ship,state,...read()};});
+      },{plan:plan.slice(first,first+50),setState:setCandidateState.toString(),measure:measureCandidate.toString()});
+      batch.push(...group);
+    }
     for(const result of batch){
-      const {ship,state}=result;cases.push({name:v.name,source:v.source,ship,state,surface:result.surface,safe:result.safe,failures:result.failures,controls:result.controls.length,textBlocks:result.textBounds.length,evidence:{file:'mobile-layout-cases.jsonl',line:cases.length+1}});
+      const {ship,state}=result;cases.push({name:v.name,source:v.source,ship,state,failures:result.failures,line:cases.length+1});
       if(capture&&shotCases.has(`${v.name}:${ship}:${state}`)){await chooseState(page,state,ship);await captureCase(page,output,`${v.name}-${ship}-${state.replace(':','-')}`,result,shots);}
     }
     await appendFile(output+'mobile-layout-cases.jsonl',batch.map(result=>JSON.stringify({name:v.name,source:v.source,...result})).join('\n')+'\n');
@@ -572,7 +727,7 @@ export async function auditMobile(task,{pageLabel='p1',output=defaultOutput,vari
 /** Reuse only an unchanged game's completed layout evidence. The old report,
  * screenshots, tool revision and failed touch log remain preserved; the new
  * touch run has its own directory and explicit source/tool provenance. */
-export async function verifyMobileTouch(task,{pageLabel='p1',output=defaultOutput}={}){
+export async function verifyMobileTouch(task,{pageLabel='p1',output=defaultOutput,reason='Touch harness corrected with unchanged game source and layout.'}={}){
   if(!output.endsWith('/'))output+='/';
   const report=JSON.parse(await readFile(output+'mobile-ui-audit.json','utf8'));
   const hashes=await sourceHashes();
@@ -596,7 +751,7 @@ export async function verifyMobileTouch(task,{pageLabel='p1',output=defaultOutpu
   report.sourceUnchanged=sameHashes(gameHashes(report.hashes),gameHashes(finalHashes))&&sameHashes(hashes,finalHashes);
   report.automatedStatus=!touch.passed||events.length?'failed':report.sourceUnchanged?'passed':'incomplete';
   report.status=report.automatedStatus==='failed'?'failed':'incomplete';report.platforms.chromiumEmulation='pending-visual-review';
-  report.touchRecheck={directory:runName,toolHash:hashes['tools/mobile-ui-audit.mjs'],reason:'PointerEvent consumption is authoritative; legacy touchmove may be absent below browser movement threshold. Layout code and game sources were unchanged.'};
+  report.touchRecheck={directory:runName,toolHash:hashes['tools/mobile-ui-audit.mjs'],reason};
   await writeFile(output+'mobile-ui-audit.json',JSON.stringify(report,null,2));
   console.log({status:report.status,automatedStatus:report.automatedStatus,reusedLayoutCases:report.cases.length,sourceUnchanged:report.sourceUnchanged,touchChecks:touch.checks.length,touchFailures:touch.checks.filter(c=>!c.pass),events,touchRecheck:report.touchRecheck});
   return report;
@@ -615,6 +770,7 @@ export async function finalizeMobileAudit(output=defaultOutput,{reviewedShots,no
   report.status=failed?'failed':complete?'passed':'incomplete';
   report.platforms.chromiumEmulation=report.status;
   await writeFile(output+'mobile-ui-audit.json',JSON.stringify(report,null,2));
-  await writeFile(output+'README.md',`# Current-candidate mobile audit\n\nChromium emulation: **${report.status}**. iOS / Android runtime system boundaries: **unverified**.\n\n${report.coverage.viewportCases} viewport cases × ${report.coverage.casesPerViewport} reachable vessel/mode states = ${report.coverage.stateCases} layout cases, spanning ${report.coverage.ships.length} vessels. ${report.touch.checks.length} actual-input checks.\n\n48 CSS px controls; 8 px action gaps; live text line bounds; unique center/edge hit tests; runtime safe-area injection; CDP multi-touch, throttle, steering, orbit, pinch, deck walking, cancellation, blur-event, viewport rotation, pause/help/reset, and 3-second anchor.\n\nVisual review: ${notes}\n\n${report.limitations.join('\n\n')}\n\nCandidate source unchanged: ${report.sourceUnchanged}. See mobile-ui-audit.json for source hashes, source measurements, failures and per-action evidence.\n`);
+  const conclusion=report.status==='passed'?'通过（Chromium 尺寸模拟、合成遮挡与已列交互范围）':report.status==='failed'?'失败':'未完成';
+  await writeFile(output+'README.md',`# Current-candidate mobile audit\n\nChromium：**${conclusion}**。iOS / Android 真机与官方模拟器的系统边界读取：**未完成**。\n\n${report.coverage.viewportCases} viewport variants; ${report.coverage.ships.length} fleet entries; ${report.coverage.states.length} states = ${report.coverage.stateCases} applicable layout cases (combat only military ships). ${report.touch.checks.length} actual-input checks.\n\n48 CSS px controls; 8 px action gaps; live text line bounds; unique center/edge hit tests; runtime safe-area injection; CDP multi-touch, throttle, steering, orbit, pinch, deck walking, cancellation, blur-event, viewport rotation, pause/help/reset, and 3-second anchor.\n\nVisual review: ${notes}\n\n${report.limitations.join('\n\n')}\n\nCandidate source unchanged: ${report.sourceUnchanged}. See mobile-ui-audit.json for source hashes, source measurements, failures and per-action evidence.\n`);
   console.log({status:report.status,platforms:report.platforms,sourceUnchanged:report.sourceUnchanged,missing});return report.status;
 }

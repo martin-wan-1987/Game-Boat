@@ -1,27 +1,55 @@
 import * as THREE from 'three';
 import {Pass,FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {searchlightGLSL} from './searchlights.js';
+import {repeatingTexture, tileNoise} from './sea-texture.js';
 
-/** A single cloud transmission field for visible clouds and air scattering. */
-export const CLOUD={altitude:1100,scale:.0013,coverage:.62,opticalDepth:4.6,wind:[.0036,.0012]};
+// Density is evaluated once per texel at boot. The sky, moving shadows,
+// the reflected sky and the aerial perspective all sample the same field.
+export const CLOUD = { altitude: 1200, tile: 12000, coverage: .57, stormCoverDelta: .22, opticalDepth: 3.6, wind: [3.6, 1.2] };
+function cloudTexture(size = 256) {
+  const data = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const u = (x + .5) / size, v = (y + .5) / size;
+    const px = u + .046 * tileNoise(u, v, 4), py = v + .043 * tileNoise(u + .21, v + .51, 4);
+    const mass = .49 * tileNoise(px, py, 8) + .26 * tileNoise(px + .24, py, 16)
+      + .14 * tileNoise(px, py + .33, 32) + .075 * tileNoise(px + .13, py, 64) + .035 * tileNoise(px, py, 128);
+    data[y * size + x] = 255 * mass;
+  }
+  return repeatingTexture(data, size, THREE.RedFormat);
+}
 export function cloudGLSL(){return /* glsl */`
 uniform float uAirTime,uCloudCover,uNight;
-float cloudHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float cloudNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(cloudHash(i),cloudHash(i+vec2(1,0)),f.x),mix(cloudHash(i+vec2(0,1)),cloudHash(i+vec2(1,1)),f.x),f.y);}
+uniform sampler2D uCloudField;
 float cloudField(vec2 p){
-  p=p*${CLOUD.scale.toFixed(8)}+vec2(${CLOUD.wind.map(x=>x.toFixed(6)).join(',')})*uAirTime;
-  float f=0.0,a=.57;
-  for(int i=0;i<4;i++){f+=a*cloudNoise(p);p=mat2(1.65,-1.20,1.20,1.65)*p+vec2(2.1,1.7);a*=.48;}
-  return smoothstep(uCloudCover-.16,uCloudCover+.18,f);
+  vec2 uv = (p - vec2(${CLOUD.wind.map(x=>x.toFixed(2)).join(',')}) * uAirTime) / ${CLOUD.tile.toFixed(1)};
+  float mass = texture2D(uCloudField, uv).r;
+  return smoothstep(uCloudCover - .09, uCloudCover + .15, mass);
 }
 float cloudTransmission(vec3 p,vec3 sun){
   vec2 source=p.xz+sun.xz*max(0.0,${CLOUD.altitude.toFixed(1)}-p.y)/sun.y;
   return exp(-${CLOUD.opticalDepth.toFixed(3)}*cloudField(source));
+}
+vec4 cloudSky(vec3 origin, vec3 ray, vec3 sun){
+  float horizon = smoothstep(.02, .16, ray.y);
+  vec2 p = origin.xz + ray.xz * max(0.0, ${CLOUD.altitude.toFixed(1)} - origin.y) / max(.02, ray.y);
+  float density = cloudField(p);
+  // Offsets approximate two optical samples along the illuminated face.
+  vec2 towards = sun.xz / max(.22, sun.y);
+  float occlusion = .57 * cloudField(p + towards * 93.0) + .43 * cloudField(p + towards * 260.0);
+  float light = exp(-1.65 * occlusion);
+  float rim = pow(max(0.0, dot(ray, sun)), 7.0) * (1.0 - density);
+  vec3 colour = mix(vec3(.25, .34, .43), vec3(1.26, 1.22, 1.10), light);
+  float overcast = smoothstep(.0, ${CLOUD.stormCoverDelta.toFixed(2)}, ${CLOUD.coverage.toFixed(2)} - uCloudCover);
+  colour *= 1.0 - .50 * overcast * (.45 + .55 * occlusion);
+  colour += vec3(.62, .50, .34) * rim;
+  colour = mix(colour, vec3(.023, .036, .060) + colour * .048, uNight);
+  float alpha = (1.0 - exp(-3.1 * density / max(.38, ray.y))) * horizon;
+  return vec4(colour, alpha);
 }`;}
 
 export class CloudLayer {
   constructor(sun,nightUniform){
-    this.uniforms={uAirTime:{value:0},uCloudCover:{value:CLOUD.coverage},uCloudSun:{value:sun},uNight:nightUniform};
+    this.uniforms={uCloudField:{value:cloudTexture()},uAirTime:{value:0},uCloudCover:{value:CLOUD.coverage},uCloudSun:{value:sun},uNight:nightUniform};
     this.mesh=new THREE.Mesh(new THREE.SphereGeometry(24000,32,16),new THREE.ShaderMaterial({
       name:'Maritime cloud layer',uniforms:this.uniforms,side:THREE.BackSide,transparent:true,depthWrite:false,
       vertexShader:'varying vec3 vCloudWorld;void main(){vCloudWorld=(modelMatrix*vec4(position,1.0)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vCloudWorld,1.0);}',
@@ -29,19 +57,12 @@ export class CloudLayer {
         uniform vec3 uCloudSun;varying vec3 vCloudWorld;
         void main(){
           vec3 ray=normalize(vCloudWorld-cameraPosition);
-          float fade=smoothstep(.015,.11,ray.y);
-          vec2 p=cameraPosition.xz+ray.xz*max(0.0,${CLOUD.altitude.toFixed(1)}-cameraPosition.y)/max(.015,ray.y);
-          float density=cloudField(p),forward=pow(max(dot(ray,uCloudSun),0.0),12.0);
-          float alpha=(1.0-exp(-density*4.0/max(.3,ray.y)))*fade;
-          vec3 colour=mix(vec3(.12,.16,.21),vec3(.48,.55,.62),exp(-density*2.2));
-          colour+=vec3(.63,.55,.40)*forward*pow(1.0-density,2.0)*.9;
-          colour=mix(colour,vec3(.022,.034,.058)+colour*.08,uNight);
-          gl_FragColor=vec4(colour,alpha);
+          gl_FragColor = cloudSky(cameraPosition, ray, uCloudSun);
         }`,
     }));
     this.mesh.renderOrder=-1;this.mesh.frustumCulled=false;
   }
-  update(time,storm){this.uniforms.uAirTime.value=time;this.uniforms.uCloudCover.value=CLOUD.coverage-storm*.24;}
+  update(time,storm){this.uniforms.uAirTime.value=time;this.uniforms.uCloudCover.value=CLOUD.coverage-storm*CLOUD.stormCoverDelta;}
 }
 
 /** Single scattering integrated against the current scene depth. Beer–Lambert
@@ -55,7 +76,7 @@ export class AtmospherePass extends Pass {
       uSunColour:{value:new THREE.Color(1,.89,.72)},uSunIntensity:{value:4.3}};
     this.volumeMaterial=new THREE.ShaderMaterial({name:'Cloud-shadowed air scattering',uniforms:this.uniforms,depthTest:false,depthWrite:false,
       vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}',
-      fragmentShader:`${cloudGLSL()}\n${searchlightGLSL()}
+      fragmentShader:`${cloudGLSL()}\n${searchlightGLSL(searchlightUniforms.uSearchPosition.value.length)}
         varying vec2 vUv;uniform sampler2D tDepth;
         uniform mat4 uInvProjection,uCameraMatrix;uniform vec3 uCameraPosition,uSunDir,uSunColour;uniform float uSunIntensity;
         void main(){

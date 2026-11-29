@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { glslWaves, applyWaveUniforms } from './waves.js';
 import { cloudGLSL } from './atmosphere.js';
+import { repeatingTexture, tileNoise } from './sea-texture.js';
 import {searchlightGLSL} from './searchlights.js';
 import {solidWaterGLSL} from './solid-water.js';
 import {islandGLSL} from './islands.js';
@@ -18,85 +19,49 @@ import {islandGLSL} from './islands.js';
 /* ------------------------------------------------------------------ *
  * Procedural textures
  * ------------------------------------------------------------------ */
-function hash2(x, y) {
-  let n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-function valueNoise(x, y) {
-  const xi = Math.floor(x), yi = Math.floor(y);
-  const xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = hash2(xi, yi), b = hash2(xi + 1, yi);
-  const c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
-  return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
-}
-function fbm(x, y, oct = 4) {
-  let s = 0, a = 0.5, f = 1;
-  for (let i = 0; i < oct; i++) { s += a * valueNoise(x * f, y * f); f *= 2.03; a *= 0.5; }
-  return s;
-}
-
-/** Tileable-ish normal map for fine capillary ripples. */
+/** Mean slope in RG and its second moment in B. Hardware mip filtering
+ * gives both the resolved normal and the subpixel slope variance. */
 export function makeRippleNormalTexture(size = 256) {
-  const data = new Uint8Array(size * size * 4);
-  const H = new Float32Array(size * size);
-  // Integer Fourier modes are exactly periodic across both tile boundaries.
-  const spectrum = [[3,2,.17],[2,-5,.12],[-6,1,.11],[7,9,.06],[-11,5,.05],[15,-7,.036],[21,17,.028],[-29,11,.022],[31,-23,.018],[-17,-37,.016]];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      H[y * size + x] = spectrum.reduce((height,[kx,ky,amplitude],i) =>
-        height + Math.sin((kx*x+ky*y)/size*Math.PI*2+i*1.73)*amplitude,0);
+  const sx = new Float32Array(size * size), sy = new Float32Array(size * size);
+  const angleStep = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < 32; i++) {
+    const frequency = 2.7 * Math.pow(14, i / 31);
+    const angle = Math.sin(i * angleStep) * 1.22;
+    const kx = Math.round(frequency * Math.cos(angle)), ky = Math.round(frequency * Math.sin(angle));
+    const gain = .058 / Math.sqrt(1 + frequency / 12) / Math.hypot(kx, ky);
+    const phase = new Float32Array(size);
+    for (let j = 0; j < size; j++) phase[j] = Math.cos(j * Math.PI * 2 / size + i * angleStep);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const idx = x + y * size, p = phase[((kx * x + ky * y) % size + size) % size];
+      sx[idx] += kx * gain * p;
+      sy[idx] += ky * gain * p;
     }
   }
-  const at = (x, y) => H[((y + size) % size) * size + ((x + size) % size)];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = (at(x + 1, y) - at(x - 1, y)) * 3.0;
-      const dy = (at(x, y + 1) - at(x, y - 1)) * 3.0;
-      let nx = -dx, ny = -dy, nz = 1.0;
-      const l = Math.hypot(nx, ny, nz);
-      nx /= l; ny /= l; nz /= l;
-      const i = (y * size + x) * 4;
-      data[i] = (nx * 0.5 + 0.5) * 255;
-      data[i + 1] = (ny * 0.5 + 0.5) * 255;
-      data[i + 2] = (nz * 0.5 + 0.5) * 255;
-      data[i + 3] = 255;
-    }
+  const data = new Uint8ClampedArray(size * size * 4);
+  for (let i = 0; i < sx.length; i++) {
+    data[4 * i] = 127.5 * (1 + sx[i]);
+    data[4 * i + 1] = 127.5 * (1 + sy[i]);
+    data[4 * i + 2] = 255 * (sx[i] * sx[i] + sy[i] * sy[i]);
+    data[4 * i + 3] = 255;
   }
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.generateMipmaps = true;
-  t.needsUpdate = true;
-  return t;
+  return repeatingTexture(new Uint8Array(data.buffer), size, THREE.RGBAFormat);
 }
 
-/** Wispy, continuous foam alpha texture (soft — hard-edged blobs read as
- *  holes when the wake samples it). */
+/** Periodic ridged noise stretches films around bubbles. Alpha stays
+ * continuous for hull wakes and shoreline wash. */
 export function makeFoamTexture(size = 256) {
   const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const fx = x / size * 5, fy = y / size * 5;
-      // two scales so the pattern never fully closes up
-      const a = fbm(fx, fy, 4);
-      const b = fbm(fx * 2.7 + 11.3, fy * 2.7 + 5.1, 3);
-      let v = 0.62 * a + 0.38 * b;
-      v = Math.max(0, v * 1.35 - 0.18);        // gentle contrast
-      v = Math.min(1, Math.pow(v, 0.85));
-      const i = (y * size + x) * 4;
-      data[i] = data[i + 1] = data[i + 2] = 255;
-      data[i + 3] = v * 255;
-    }
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const u = (x + .5) / size, v = (y + .5) / size;
+    const px = u + .11 * tileNoise(u, v, 4), py = v + .10 * tileNoise(u + .31, v, 4);
+    const body = tileNoise(px, py, 8);
+    const filament = Math.exp(-13 * Math.abs(body - .45));
+    const bubbles = tileNoise(px + .21, py + .13, 32);
+    const k = (x + y * size) * 4;
+    data[k] = data[k + 1] = data[k + 2] = 255;
+    data[k + 3] = 255 * (.10 + .42 * body + .35 * filament + .13 * bubbles);
   }
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.magFilter = THREE.LinearFilter;
-  t.generateMipmaps = true;
-  t.needsUpdate = true;
-  return t;
+  return repeatingTexture(data, size, THREE.RGBAFormat);
 }
 
 /* ------------------------------------------------------------------ *
@@ -157,16 +122,15 @@ export class Ocean {
       uSunDir:      { value: new THREE.Vector3(0, 1, 0) },
       uSunColor:    { value: new THREE.Color(1, 0.95, 0.85) },
       uSunStrength: { value: 2.9 },
-      uDeepColor:   { value: new THREE.Color(0x061a26) },
-      uShallowColor:{ value: new THREE.Color(0x1c3d49) },
-      uSSSColor:    { value: new THREE.Color(0x1b6066) },
+      uDeepColor:   { value: new THREE.Color(0x10404c) },
+      uShallowColor:{ value: new THREE.Color(0x2a6970) },
+      uSSSColor:    { value: new THREE.Color(0x48a69c) },
       uFoamColor:   { value: new THREE.Color(0xe6f0f5) },
       uFogColor:    { value: new THREE.Color(0x9fb3c4) },
       uFogDensity:  { value: 0.000115 },
       uRippleNrm:   { value: ripple },
       uFoamTex:     { value: foamTex },
       uRippleAmt:   { value: 1.0 },
-      uTsunamiFoam: { value: 0.0 },
       uExposure:    { value: 1.0 },
     });
 
@@ -184,7 +148,6 @@ export class Ocean {
         varying float vFoam;
         varying float vHeight;
         varying float vDist;
-        varying float vJitter;
 
         void main() {
           vec2 wp = position.xz + uOffset;
@@ -199,8 +162,11 @@ export class Ocean {
           // Whitecaps follow compression / breaking, not world elevation.
           // A 30 m long swell can have a gentle face with no white water.
           float j = s.jac;
-          float fold = 1.0 - smoothstep(0.48, 0.76, j);
-          vFoam = max(fold, smoothstep(0.32, 0.66, length(s.nrm.xz)) * 0.34);
+          float fold = 1.0 - smoothstep(0.63, 0.86, j);
+          // Vertical packets add slope and velocity without compressing the
+          // horizontal map. Their rising front breaks before the lee face.
+          float front = smoothstep(0.32, 0.79, length(s.nrm.xz)) * smoothstep(0.2, 4.5, s.vel.y);
+          vFoam = max(fold, front);
 
           gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
         }
@@ -208,8 +174,8 @@ export class Ocean {
       fragmentShader: /* glsl */`
         precision highp float;
         ${cloudGLSL()}
-        ${searchlightGLSL()}
-        ${solidWaterGLSL(solidWater.maxEdges)}
+        ${searchlightGLSL(searchlightUniforms.uSearchPosition.value.length)}
+        ${solidWaterGLSL(solidWater.maxEdges,solidWater.maxActors)}
         ${islandGLSL()}
 
         uniform vec3  uSunDir;
@@ -222,7 +188,6 @@ export class Ocean {
         uniform float uFogDensity;
         uniform float uTime;
         uniform float uRippleAmt;
-        uniform float uTsunamiFoam;
         uniform float uExposure;
         uniform float uSunStrength;
         uniform mat4 uReflectionMatrix;
@@ -244,100 +209,73 @@ export class Ocean {
 
           // ---- fine capillary ripples -----------------------------------
           vec3 gN = normalize(vNrm);
-          vec3 T = normalize(cross(vec3(0.0, 0.0, 1.0), gN));
-          vec3 B = cross(gN, T);
-          float fade = 1.0 - smoothstep(260.0, 2600.0, dist);
-          vec3 N = gN;
-          if (fade > 0.001) {
-            vec2 uv1 = vWorld.xz * 0.055 + vec2(uTime * 0.0110, uTime * 0.0074);
-            vec2 uv2 = vWorld.xz * 0.145 - vec2(uTime * 0.0195, uTime * 0.0138);
-            vec3 n1 = texture2D(uRippleNrm, uv1).xyz * 2.0 - 1.0;
-            vec3 n2 = texture2D(uRippleNrm, uv2).xyz * 2.0 - 1.0;
-            // NB: a third, very LARGE ripple tile was removed here — at
-            // orbit-camera range its ~80 m repeat was clearly visible as
-            // concentric banding. This third octave is FINE (decimetre
-            // capillary), which cannot band: it only adds close-range
-            // sparkle for the bridge and deck rigs.
-            vec3 n3 = texture2D(uRippleNrm,
-              vWorld.xz * 0.37 + vec2(uTime * 0.031, -uTime * 0.024)).xyz * 2.0 - 1.0;
-            // the second octave's footprint is rotated 45 deg so the two
-            // tiles cannot line up into a visible repeat grid
-            vec2 rot2 = mat2(0.7071, -0.7071, 0.7071, 0.7071) * n2.xy;
-            vec2 rip = n1.xy + rot2 * 0.6 + n3.xy * 0.35;
-            N = normalize(gN + (T * rip.x + B * rip.y) * 0.65 * uRippleAmt * fade);
-          }
+          float fade = 1.0 - smoothstep(390.0, 3200.0, dist);
+          // Rotate both coordinates and gradients. Coarse slopes deform
+          // the secondary footprint into irregular wind rows.
+          mat2 across = mat2(.868, -.496, .496, .868);
+          mat2 crossWind = mat2(.526, .851, -.851, .526);
+          vec2 uv = vWorld.xz;
+          vec3 swell = texture2D(uRippleNrm, uv * .017 + vec2(-.0030, .0011) * uTime).rgb;
+          vec2 s1 = swell.rg * 2.0 - 1.0;
+          vec3 chop = texture2D(uRippleNrm, across * uv * .071 + .08 * s1 + vec2(-.011, .003) * uTime).rgb;
+          vec3 ripple = texture2D(uRippleNrm, crossWind * uv * .24 + vec2(.014, -.019) * uTime).rgb;
+          vec2 s2 = (chop.rg * 2.0 - 1.0) * across;
+          vec2 s3 = (ripple.rg * 2.0 - 1.0) * crossWind;
+          vec2 slope = (.70 * s1 + .43 * s2 + .22 * s3) * uRippleAmt * fade;
+          vec3 N = normalize(gN + vec3(slope.x, 0.0, slope.y) * gN.y);
+          float variance = max(0.0, .49 * (swell.b - dot(s1,s1))
+            + .185 * (chop.b - dot(s2,s2)) + .048 * (ripple.b - dot(s3,s3)));
 
-          // ---- base water colour ---------------------------------------
-          float hn = clamp(vHeight * 0.06 + 0.5, 0.0, 1.0);
-          vec3 deep = mix(uDeepColor, uShallowColor, hn * 0.85);
-          deep*=1.0-uNight*.35;
-          // A breath of the haze colour keeps the water body off the black
-          // floor: in a storm the sky dimms, the reflections dim with it,
-          // and a shadowed crest could otherwise sink under display black —
-          // half the frame reads as a blackout, not weather.
-          deep = mix(deep, uFogColor, 0.16);
+          float sun = cloudTransmission(vWorld, uSunDir);
+          float crest = smoothstep(-1.6, 3.8, vHeight);
+          vec3 body = mix(uDeepColor, uShallowColor, crest * .54);
+          body *= (.62 + .38 * sun) * (1.0 - .79 * uNight);
 
-          // ---- sky reflection ------------------------------------------
+          // Sky follows the reflected ray. The planar target contains solid
+          // objects over transparent black and contributes their silhouettes.
           vec3 R = reflect(-V, N);
-          R.y = abs(R.y) * 0.85 + 0.02;
-          vec3 sky = textureCube(uEnvMap, R).rgb*(1.0-uNight*.93);
+          R.y = abs(R.y);
+          vec3 sky = textureCube(uEnvMap, R).rgb;
+          sky = mix(sky, uFogColor, .32 * (1.0 - smoothstep(.02, .45, R.y)));
+          sky = mix(sky, vec3(.022, .036, .065), uNight);
+          vec4 cloud = cloudSky(vWorld, R, uSunDir);
+          sky = mix(sky, cloud.rgb, cloud.a);
           vec4 reflected = uReflectionMatrix * vec4(vWorld.x, 0.0, vWorld.z, 1.0);
-          vec2 reflectionUV = reflected.xy / reflected.w;
-          reflectionUV += N.xz * 0.018 * fade;
-          float inside = step(0.0, reflectionUV.x) * step(reflectionUV.x, 1.0)
-            * step(0.0, reflectionUV.y) * step(reflectionUV.y, 1.0) * step(0.0, reflected.w);
-          vec3 sceneReflection = texture2D(uReflection, clamp(reflectionUV, 0.001, 0.999)).rgb;
-          sky = mix(sky, sceneReflection, inside * (0.97 - fade * 0.06));
+          vec2 reflectionUV = reflected.xy / reflected.w + N.xz * .031 * fade;
+          vec2 edge = min(reflectionUV, 1.0 - reflectionUV);
+          float inside = smoothstep(.0, .035, min(edge.x,edge.y)) * step(0.0, reflected.w);
+          vec4 geometry = texture2D(uReflection, clamp(reflectionUV, .001, .999));
+          sky = sky * (1.0 - geometry.a * inside) + geometry.rgb * inside;
 
-          float fres = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 5.0);
-          // Water-air dielectric Fresnel; grazing views reflect the sky.
-          fres = mix(0.0204, 1.0, fres);
+          float nv = clamp(dot(N, V), .001, 1.0);
+          float fres = .0204 + .9796 * pow(1.0 - nv, 5.0);
+          vec3 col = mix(body, sky, fres);
 
-          vec3 col = mix(deep, sky * 1.08, fres);
-
-          // GGX microfacet sunlight. Texture slopes make many moving glints;
-          // increasing roughness at distance integrates subpixel highlights.
+          // Integrate unresolved texture and geometric slope variance.
+          // Sunlight enters only through the direct GGX term.
+          vec3 dNx = dFdx(N), dNy = dFdy(N);
           vec3 H = normalize(uSunDir + V);
-          float nh = max(dot(N, H), 0.0);
-          float nl = max(dot(N, uSunDir), 0.0), nv = max(dot(N, V), 0.001);
-          float roughness = mix(0.20, 0.10, fade);
-          float a2 = pow(roughness, 4.0);
-          float denominator = nh * nh * (a2 - 1.0) + 1.0;
-          float distribution = a2 / (3.14159265 * denominator * denominator);
-          float k = pow(roughness + 1.0, 2.0) / 8.0;
-          float visibility = nl / (nl * (1.0 - k) + k) * nv / (nv * (1.0 - k) + k);
-          float specFresnel = 0.0204 + 0.9796 * pow(1.0 - max(dot(V, H), 0.0), 5.0);
-          float specular = distribution * visibility * specFresnel / (4.0 * nv);
-          col += uSunColor * uSunStrength * specular * cloudTransmission(vWorld,uSunDir);
+          float nh = max(dot(N, H), 0.0), nl = max(dot(N, uSunDir), .0);
+          float alpha2 = .0013 + .52 * variance + .10 * (dot(dNx,dNx) + dot(dNy,dNy)) + .018 * (1.0 - fade);
+          float denominator = nh * nh * (alpha2 - 1.0) + 1.0;
+          float distribution = alpha2 / (3.14159265 * denominator * denominator);
+          float smith = .5 / max(.001, nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2)
+                                + nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2));
+          float fSun = .0204 + .9796 * pow(1.0 - max(dot(V, H), .0), 5.0);
+          col += uSunColor * uSunStrength * sun * nl * distribution * smith * fSun;
           col += searchSurface(vWorld,N,V);
 
-          // ---- subsurface scattering through thin crests ----------------
-          float back = pow(clamp(dot(V, -uSunDir), 0.0, 1.0), 3.0);
-          float thin = smoothstep(0.05, 0.75, vHeight * 0.16 + 0.28);
-          col += uSSSColor * back * thin * 0.38*(1.0-uNight*.7);
+          float facingLight = max(dot(-V, uSunDir), 0.0);
+          float transmitted = crest * facingLight * facingLight * (.32 + .68 * sun);
+          col += uSSSColor * transmitted * .41 * (1.0 - .95 * uNight);
 
-          // ---- foam / whitecaps ----------------------------------------
-          float foam = vFoam;
-          if (foam > 0.002) {
-            vec2 fuv = vWorld.xz * 0.055 + vec2(uTime * 0.010, uTime * -0.008);
-            float ftex = texture2D(uFoamTex, fuv).a;
-            float ftex2 = texture2D(uFoamTex, vWorld.xz * 0.014 - vec2(uTime*0.004)).a;
-            // a third, very fine break-up pass so the sheet is never a flat blob
-            float ftex3 = texture2D(uFoamTex, vWorld.xz * 0.21 + vec2(-uTime*0.02, uTime*0.017)).a;
-            foam *= clamp(ftex * 0.6 + ftex2 * 0.62 + ftex3 * 0.30, 0.0, 1.5);
-            foam = clamp(foam * 1.55, 0.0, 1.0);
-            // Retain translucent blue faces; foam collects on folding crests.
-            foam = clamp(foam * (1.0 + uTsunamiFoam * 0.18), 0.0, 1.0);
-
-            // Volume: a foam crown lit from the sun side reads as a rounded
-            // mass of water rather than a decal. Shading the foam by its own
-            // normal (instead of a flat colour) is what sells it.
-            float shade = dot(N, uSunDir);
-            vec3 fc = uFoamColor * (0.62 + 0.38 * smoothstep(-0.35, 0.85, shade))*(1.0-uNight*.72);
-            // a touch of cool shadow in the troughs of the foam
-            fc = mix(fc * vec3(0.72, 0.80, 0.88), fc, smoothstep(-0.1, 0.5, shade));
-            col = mix(col, fc, foam * 0.94);
-          }
+          vec2 drift = vec2(-.11, .036) * uTime;
+          float sheet = texture2D(uFoamTex, (uv + drift) * .035).a;
+          float lace = texture2D(uFoamTex, across * uv * .13 - drift * .027).a;
+          float foam = smoothstep(.10, .62, vFoam - (1.0 - sheet) * .38);
+          float coverage = foam * mix(.42, .96, smoothstep(.29, .72, lace + .15 * foam));
+          vec3 foamLight = uFoamColor * (.28 + .40 * sun + .22 * nl) * (1.0 - .78 * uNight);
+          col = mix(col, foamLight, coverage);
 
           // ---- distance fade / fog -------------------------------------
           float f = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
@@ -385,8 +323,6 @@ export class Ocean {
       Math.round(shipPos.x / c) * c,
       Math.round(shipPos.z / c) * c,
     );
-    this.uniforms.uTsunamiFoam.value = THREE.MathUtils.clamp(
-      Math.abs(waveField.eventHeightAt(shipPos.x, shipPos.z)) / 15, 0, 1);
   }
 
   /** Per-frame camera distance, used for the short-wave LOD fade. */

@@ -2,22 +2,11 @@ import * as THREE from 'three';
 import {HOUBEI,LIAONING,SPIRIT,YAMATO,IOWA,TYPHOON} from './expanded-vessel-layout.js';
 import {createNavalVessel,mesh,box,tube,rail,battleshipDetails} from './naval-vessels.js';
 import {ringSolid,chamferPlan} from './solid.js';
-import {bakeStatic} from './mesh-bake.js';
 import {liaoningIsland,liaoningGalleries,liaoningDeck} from './liaoning.js';
 import {Periscope} from './submarine.js';
+import {createHullLoft} from './hull-loft.js';
+import {modelLabel,latticeMast} from './model-fittings.js';
 const TAU=2*Math.PI;
-function label(g,text,x,y,z,w,h,rotation=0,ink='#d8dedb'){
-  const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);ctx.fillStyle=ink;ctx.font='bold 165px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,512,135,1000);
-  const texture=new THREE.CanvasTexture(c);texture.colorSpace=THREE.SRGBColorSpace;
-  const m=mesh(g,new THREE.PlaneGeometry(w,h),new THREE.MeshStandardMaterial({map:texture,transparent:true,roughness:.7,depthWrite:false}),x,y,z);m.rotation.y=rotation;
-}
-function mast(g,M,x,y,z,height,width){
-  for(const side of [-1,1])tube(g,M.steel,[x,y,z+side*width*.25],[x,y+height,z],Math.max(.055,width*.017));
-  for(let h=1;h<height;h+=2.2)tube(g,M.steel,[x,y+h,z-width*.25*(1-h/height)],[x,y+h+2,z+width*.25*(1-h/height)],.06);
-  tube(g,M.steel,[x,y+height*.65,z-width/2],[x,y+height*.65,z+width/2],.1);
-  const spin=new THREE.Group();spin.userData.dynamic=true;spin.position.set(x,y+height,z);
-  box(spin,M.dark,0,0,0,.5,1.1,width*.85);bakeStatic(spin);g.add(spin);return spin;
-}
 // Rounded fairings share one cross-section convention along the ship's X axis.
 // Each station supplies X, centre height, vertical radius and transverse radius.
 function fairing(g,material,z,stations,segments=24){
@@ -30,22 +19,6 @@ function fairing(g,material,z,stations,segments=24){
   return mesh(g,ringSolid(rings).geometry.rotateZ(-Math.PI/2),material);
 }
 function houbeiDetails(g,M,S){
-  // Static batching places the hulls, cross-deck and houses in a common local frame.
-  // Sample one continuous paint field across the seams and preserve the waterline.
-  for(const material of [M.hull,M.port,M.grey,M.deck]){
-    material.onBeforeCompile=shader=>{
-      shader.vertexShader='varying vec3 vBoatPaint;\n'+shader.vertexShader.replace(
-        '#include <begin_vertex>','#include <begin_vertex>\n vBoatPaint=position;');
-      shader.fragmentShader='varying vec3 vBoatPaint;\n'+shader.fragmentShader.replace(
-        '#include <color_fragment>',`#include <color_fragment>
-        vec3 p=vBoatPaint*vec3(.49,.8,.55);
-        float blotch=sin(p.x+.9*sin(p.z))+1.1*cos(p.y+.63*p.x)+.55*sin(p.z+1.8*p.x-p.y);
-        vec3 paint=mix(vec3(.50,.56,.57),vec3(.12,.29,.49),smoothstep(-.45,-.40,blotch));
-        paint=mix(paint,vec3(.037,.105,.24),smoothstep(1.07,1.12,blotch));
-        float hullLettering=smoothstep(.52,.72,diffuseColor.r);
-        diffuseColor.rgb=mix(diffuseColor.rgb,paint,.88*(1.-hullLettering)*smoothstep(-.12,.16,vBoatPaint.y));`);
-    };
-  }
   for(const side of [-1,1]){
     const z=side*3.75;
     mesh(g,ringSolid([
@@ -60,7 +33,7 @@ function houbeiDetails(g,M,S){
     {y:roof.y,points:chamferPlan(-1.1,0,3.45,2.8,.44)},
     {y:12.8,points:chamferPlan(-2.4,0,1.65,1.45,.24)},
   ]).geometry,M.grey);
-  const spin=mast(g,M,-2.4,12.8,0,3.1,3.65);
+  const spin=latticeMast(g,M,{x:-2.4,y:12.8,height:3.1,width:3.65});
   for(const side of [-1,1]){
     const dome=mesh(g,new THREE.SphereGeometry(.42,12,8),M.white,4.3,roof.y+.32,side*1.85);
     dome.scale.y=.84;
@@ -83,7 +56,7 @@ function spiritDetails(g,M,S){
     fairing(g,enamel,intakeZ,[[-2.65,1.19,.27,.16],[-1.68,1.39,.44,.3],[-.48,1.41,.48,.34],[-.20,1.44,.46,.33]]);
     const mouth=mesh(g,new THREE.CircleGeometry(1,28),M.rubber,-.192,1.44,intakeZ);
     mouth.rotation.y=Math.PI/2;mouth.scale.set(.27,.385,1);
-    label(g,S.number,.30,.88,side*1.34,2.6,.26,side<0?Math.PI:0,'#283951');
+    modelLabel(g,S.number,.30,.88,side*1.34,2.6,.26,side<0?Math.PI:0,'#283951');
   }
   fairing(g,enamel,0,[[-3.76,1.16,.30,.36],[-2.8,1.25,.49,.6],[-1.27,1.27,.58,.68],[-.22,1.22,.51,.5]]);
   const exhaust=mesh(g,new THREE.TorusGeometry(.267,.047,8,28),M.steel,-3.775,1.16,0);
@@ -121,7 +94,8 @@ function yamatoDetails(g,M,S){
   mesh(g,ringSolid([{y:27.9,points:chamferPlan(-17.65,0,15.35,10.34,2.7)},{y:30,points:chamferPlan(-18.3,0,15.34,10.3,2.7)}]).geometry,M.dark);
   for(let z=-3;z<=3;z+=1.5)tube(g,M.steel,[-23.5,30.08,z],[-13.05,30.08,z],.10);
   for(const side of [-1,1])for(let x=-48;x<45;x+=11){const raft=mesh(g,new THREE.CapsuleGeometry(.65,3.5,4,12),M.grey,x,12,side*15.5);raft.rotation.z=Math.PI/2;}
-  const spin=mast(g,M,19,40.8,0,6.5,6.2);mast(g,M,-46,13,0,23,7);
+  const spin=latticeMast(g,M,{x:19,y:40.8,height:6.5,width:6.2});
+  latticeMast(g,M,{x:-46,y:13,height:23,width:7});
   // Stern aircraft-handling deck and crane, visible above the rear sheer line.
   const D=S.deckY;
   for(const side of [-1,1]){
@@ -133,41 +107,38 @@ function yamatoDetails(g,M,S){
     for(const dz of [-.62,.62])tube(g,M.steel,[-119,D+.18,side*4+dz],[-93,D+.18,side*8+dz],.12);
   }
   tube(g,M.steel,[-120,D+13,0],[-120,D+8.4,0],.075);
-  for(const side of [-1,1])label(g,'大和',-109,5.5,side*11.5,7,2,side<0?Math.PI:0);
+  for(const side of [-1,1])modelLabel(g,'大和',-109,5.5,side*11.5,7,2,side<0?Math.PI:0);
   return {spin};
 }
 function typhoonDetails(g,M,S){
   const rubber=new THREE.MeshStandardMaterial({color:0x3a4042,roughness:.72,metalness:.07});
   const panel=new THREE.MeshStandardMaterial({color:0x383e40,roughness:.77,metalness:.05});
-  const D=S.deckY;
-  // The long, shallow casing crown blends the flat centreline into the shoulders.
-  // Its width follows the same section outline used for the visible hull.
-  const stations=[-.48,-.42,-.32,-.18,.05,.24,.34,.41,.465,.49];
-  const crownAt=x=>.54*Math.cos(Math.PI*x/S.length);
-  fairing(g,rubber,0,stations.map(f=>{
-    const x=S.length*f;
-    return [x,D-.48, .48+crownAt(x),S.deckHalfWidthAt(x,1)];
-  }),36);
+  const D=S.deckY,loft=createHullLoft(S),sail=S.houses[0];
   M.grey.map=null;M.grey.color.copy(rubber.color);
+  // Sample the production pressure-hull loft at every hatch vertex; the
+  // outside rows follow the curved shoulders in both directions.
   for(const side of [-1,1])for(let i=0;i<10;i++){
     const x=11+i*4.7,z=side*3.4;
-    const skin=D-.48+(.48+crownAt(x))*Math.sqrt(1-(z/S.deckHalfWidthAt(x,1))**2);
-    const hatch=box(g,panel,x,skin+.055,z,4.45,.11,5.55);
-    hatch.rotation.x=side*.027;hatch.rotation.z=-.54*Math.PI/S.length*Math.sin(Math.PI*x/S.length);
+    const cover=new THREE.PlaneGeometry(4.45,5.55,4,8).rotateX(-Math.PI/2).translate(x,0,z);
+    const points=cover.attributes.position;
+    for(let v=0;v<points.count;v++)points.setY(v,loft.topHeightAt(points.getX(v),points.getZ(v))+.065);
+    cover.computeVertexNormals();mesh(g,cover,panel);
   }
   fairing(g,rubber,0,[[-37,D,.35,1.3],[-29,D+.55,1.48,4.7],[-21,D+.95,2.07,6.55],[-10,D+1.05,2.12,6.7],[-4,D+.78,1.75,5.1],[3,D+.18,.82,2.1],[6,D+.05,.28,.65]]);
   for(const [x,h] of [[-21,2.3],[-17,3.5],[-13,2.85]]){
-    tube(g,M.rubber,[x,14.35,0],[x,14.4+h,0],.19);
-    tube(g,M.steel,[x,14.1+h,0],[x,14.9+h,0],.10);
+    tube(g,M.rubber,[x,sail.y1-.05,0],[x,sail.y1+h,0],.19);
+    tube(g,M.steel,[x,sail.y1-.3+h,0],[x,sail.y1+.5+h,0],.10);
   }
   const periscope=new Periscope(S.periscope);g.add(periscope.group);
   const sternFin=(y,x,l,w)=>({y,points:chamferPlan(x,0,l,w,w*.35)});
   mesh(g,ringSolid([sternFin(-.2,-74.3,19.4,2.3),sternFin(5.4,-75.4,10.8,1.52),sternFin(11.1,-77.3,5.65,.86)]).geometry,rubber);
+  const windowY=sail.y1-.86;
+  const windowZ=(sail.w1+(sail.w0-sail.w1)*.86/(sail.y1-sail.y0))/2+.045;
   for(const side of [-1,1]){
     const tail=[[-78.8,side*4.0],[-80.0,side*14.1],[-76.9,side*14.25],[-70.2,side*4.5]];
     mesh(g,ringSolid([{y:-.38,points:tail},{y:.10,points:tail}]).geometry,rubber);
     fairing(g,rubber,side*5,[[-84.1,-4.7,.72,.67],[-81.7,-4.65,.90,.85],[-76.2,-4.2,1.38,1.25],[-69.5,-3.6,2.20,1.85]]);
-    for(let x=-20.3;x<=-10;x+=1.65)box(g,M.glass,x,13.54,side*3.88,1.04,.55,.07);
+    for(let x=-20.3;x<=-10;x+=1.65)box(g,M.glass,x,windowY,side*windowZ,1.04,.55,.07);
   }
   return {periscope};
 }

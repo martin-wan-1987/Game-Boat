@@ -77,6 +77,7 @@ export class DamageModel {
     }
     this.grounding={startedAt:time,start,rotation,endRotation,endY:Math.min(start.y-15,-top-12),initialFlood:this.flood,initialIntegrity:Math.min(this.integrity,20)};
     this.integrity=this.grounding.initialIntegrity;this.state='sinking';
+    ship.slam=0;
     ship.velocity.set(0,0,0);ship.omega.set(0,0,0);ship.throttle=0;ship.rudder=0;
     this.log('触礁！船体破损 · 75 秒后沉没',time);
     return true;

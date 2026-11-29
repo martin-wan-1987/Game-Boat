@@ -108,7 +108,10 @@ function roads(faces) {
   }
 }
 
-function accessAngle(index,r) { return index*sectorArc + .075*Math.sin(r*10); }
+function accessAngle(index,r) {
+  const a = index * sectorArc;
+  return a + .10 * Math.sin(8 * r + a) + .025 * Math.sin(15 * r - 2 * a);
+}
 
 // The surface is swept from an outer toe, up a battered face, across the crest,
 // and down its city side. All sections sample identical angles at their joints.
@@ -152,11 +155,61 @@ function wallGeometry(index,level,selected) {
   return faces.geometry();
 }
 
-// Repeated city details use one GPU instance batch per primitive.
+// The longitudinal ridge and clipped ends give the masonry houses pitched, hipped roofs.
+function tiledRoof() {
+  const vertices=[], uv=[];
+  function triangle(a,b,c,at,bt,ct) {vertices.push(...a,...b,...c);uv.push(...at,...bt,...ct);}
+  const l=[-.5,-.5,.5],r=[.5,-.5,.5],bl=[-.5,-.5,-.5],br=[.5,-.5,-.5];
+  const ridgeL=[-.32,.5,0],ridgeR=[.32,.5,0];
+  for(const [a,b,c,d] of [[l,r,ridgeR,ridgeL],[br,bl,ridgeL,ridgeR]]) {
+    triangle(a,b,c,[0,0],[1,0],[.82,1]);triangle(a,c,d,[0,0],[.82,1],[.18,1]);
+  }
+  triangle(r,br,ridgeR,[0,0],[1,0],[.5,1]);
+  triangle(bl,l,ridgeL,[0,0],[1,0],[.5,1]);
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geometry.computeVertexNormals();
+  return geometry;
+}
+
+// Three shared, mipmapped finishes preserve fine tile and window detail when zooming.
+function surfaceFinish(kind) {
+  const size=128, pixels=new Uint8Array(size*size*4), rand=randomStream();
+  for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
+    const u=(x+.5)/size, v=(y+.5)/size;
+    let rgb;
+    if(kind==='roof') {
+      const course=Math.floor(v*13), joint=(u*24+(course%2)*.5)%1, run=(v*13)%1;
+      const tile=202+15*Math.sin(joint*Math.PI*2)+(course%3)*4;
+      const value=tile-(run<.10?35:0)-(joint<.075?22:0);
+      rgb=[value+10,value,value-4];
+    } else {
+      const floors=kind==='tenement'?3:2, bays=kind==='tenement'?4:3;
+      const bay=Math.floor(u*bays), story=Math.floor(v*floors), s=(u*bays)%1, t=(v*floors)%1;
+      const door=bay===1 && story===0, sill=door?.045:.23, lintel=door?.80:.76;
+      rgb=v>.96?[201,190,170]:v<.085?[164,154,135]:[245,240,227];
+      if(s>.19 && s<.81 && t>sill-.06 && t<lintel+.045) rgb=[205,194,171];
+      if(s>.25 && s<.75 && t>sill && t<lintel) {
+        rgb=door?[91,91,75]:(s<.31 || s>.69)?[100,122,110]:
+          Math.abs(s-.5)<.018 || Math.abs(t-.55)<.026?[177,185,167]:[88,116,120];
+      }
+      if(kind==='tenement' && t>.94) rgb=[214,206,186];
+    }
+    const grain=(rand()-.5)*11, i=(y*size+x)*4;
+    rgb.forEach((value,k)=>{pixels[i+k]=Math.min(255,Math.max(0,value+grain));});pixels[i+3]=255;
+  }
+  const texture=new THREE.DataTexture(pixels,size,size);
+  texture.colorSpace=THREE.SRGBColorSpace;texture.magFilter=THREE.LinearFilter;
+  texture.minFilter=THREE.LinearMipmapLinearFilter;texture.generateMipmaps=true;texture.needsUpdate=true;
+  return new THREE.MeshLambertMaterial({map:texture});
+}
+
+// Repeated structures share one GPU instance batch per primitive and finish.
 function details(root) {
+  const cube=new THREE.BoxGeometry(1,1,1);
   const geometries = {
-    box:new THREE.BoxGeometry(1,1,1), oct:new THREE.CylinderGeometry(.5,.5,1,8),
-    taper:new THREE.CylinderGeometry(.34,.5,1,12), roof:new THREE.ConeGeometry(.7071,1,4).rotateY(Math.PI/4),
+    box:cube,house:cube,tenement:cube,oct:new THREE.CylinderGeometry(.5,.5,1,8),
+    taper:new THREE.CylinderGeometry(.34,.5,1,12), roof:tiledRoof(),
     fir:new THREE.ConeGeometry(.5,1,6), crown:new THREE.IcosahedronGeometry(.5,0),
   };
   const batches = new Map(), matrix = new THREE.Object3D();
@@ -166,8 +219,9 @@ function details(root) {
     batches.get(type).push([matrix.matrix.clone(),color]);
   }
   function finish() {
-    const material = new THREE.MeshLambertMaterial();
+    const plain = new THREE.MeshLambertMaterial();
     for(const [type,items] of batches) {
+      const material=['house','tenement','roof'].includes(type)?surfaceFinish(type):plain;
       const mesh=new THREE.InstancedMesh(geometries[type],material,items.length);
       mesh.name=`城镇细部 ${type}`;
       items.forEach(([transform,color],index)=>{mesh.setMatrixAt(index,transform);mesh.setColorAt(index,pigment(color));});
@@ -177,74 +231,156 @@ function details(root) {
   return {add,finish};
 }
 
-function settlement(detail,random) {
-  const cladding=[0xdbd2b9,0xd9c3a4,0xe5ddc6,0xacbcad,0xccb6a0,0xc1c6ba];
-  const roofTiles=[0xb1654e,0x995c48,0x718884,0x546e73];
-  const leaves=[0x527953,0x386746,0x476e50,0x65905d];
+function localBuilder(detail,x,base,z,yaw) {
+  const c=Math.cos(yaw), s=Math.sin(yaw);
+  return (type,u,y,v,w,h,d,color,turn=0)=>detail.add(type,x+u*c+v*s,base+y,z-u*s+v*c,w,h,d,yaw+turn,color);
+}
+
+function serviceQuays(detail) {
+  for(const a of [.62, 2.55, 4.70]) {
+    const [x,,z]=coastal(a,0,0), place=localBuilder(detail,x,0,z,a);
+    // The deck is supported on paired timber piles and floats above mean sea level.
+    place('box',0,3.1,7.2,24,1.2,6.4,0x796951);
+    for(let u=-10;u<=10;u+=5) for(const v of [4.8,9.6]) {
+      place('oct',u,-.9,v,.79,8.7,.79,0x675d4b);
+      place('oct',u,3.95,v,.88,.42,.88,0xa08d6d);
+    }
+    for(const side of [-1,1]) {
+      place('box',side*7.5,4.55,6,2.6,1.8,1.7,0x966746);
+      place('box',side*7.8,5.75,6,1.7,.62,1.2,0xb58c5c);
+    }
+    for(const u of [-4.7,4.7]) place('box',u,9.5,-8.4,7,4.8,5.3,0xa5a695);
+    place('roof',-4.7,12.6,-8.4,7.7,1.8,5.9,0x677d79);
+    place('roof',4.7,12.6,-8.4,7.7,1.8,5.9,0x8b6a50);
+    place('oct',0,7.6,6.7,1.0,8.0,1.0,0xb3a480);
+    place('box',.8,11.52,6.7,5.9,.44,.5,0x8a8167);
+    place('box',3.48,9.85,6.7,.12,3.0,.12,0x4a4f48);
+  }
+}
+
+function settlement(detail,faces,random) {
+  const plaster=[0xe3d4b5,0xe8cba9,0xe7dbbd,0xcbbba5,0xd5b498,0xd4cfb9];
+  const tiles=[0xa35c46,0xc07b59,0x8b5749,0xab7056,0x8d796c,0xc18760,0x777d77];
+  const foliage=[0x3d6349,0x668355,0x6f8556,0x4d7450,0x547f5d];
   const pick = colors => colors[Math.floor(random()*colors.length)];
   function plant(a,r,conifer) {
-    const [x,groundY,z]=polar(a,r), height=3.2+random()*5.4, width=height*(.39+.18*random());
-    const yaw=random()*TAU;
-    detail.add('oct',x,groundY+height*.18,z,.44,height*.50,.44,yaw,0x756b50);
+    const [x,y,z]=polar(a,r), h=3.6+random()*4.9, w=h*(.49+.24*random()), yaw=random()*TAU;
+    detail.add('oct',x,y+h*.19,z,.46,h*.52,.46,yaw,0x74664f);
     if(conifer) {
-      detail.add('fir',x,groundY+height*.53,z,width,height*.72,width,yaw,pick(leaves));
-      detail.add('fir',x,groundY+height*.75,z,width*.74,height*.55,width*.74,yaw,0x4e7954);
+      detail.add('fir',x,y+h*.49,z,w,h*.65,w,yaw,pick(foliage));
+      detail.add('fir',x,y+h*.75,z,w*.72,h*.58,w*.70,yaw+.5,0x4f7956);
     } else {
-      detail.add('crown',x,groundY+height*.58,z,width*1.4,height*.69,width*1.2,yaw,pick(leaves));
-      detail.add('crown',x+width*.2,groundY+height*.75,z,width,height*.52,width,yaw+.8,pick(leaves));
-    }
-  }
-  function building(a,r,w,d,h,house) {
-    const [x,base,z]=polar(a,r), wall=pick(cladding), roof=pick(roofTiles), yaw=a;
-    function place(type,u,y,v,width,height,depth,color,extraYaw=0) {
-      detail.add(type,x+u*Math.cos(yaw)+v*Math.sin(yaw),base+y,z-u*Math.sin(yaw)+v*Math.cos(yaw),
-        width,height,depth,yaw+extraYaw,color);
-    }
-    place('box',0,-.35,0,w+.64,1.5,d+.64,0x968e7b);
-    place('box',0,h/2,0,w,h,d,wall);
-    if(house) {
-      place('roof',0,h+1.05,0,w+1.15,2.15,d+1.15,roof);
-      place('box',w*.23,h+1.3,0,.67,1.8,.7,0x937b68);
-      for(const edge of [-1,1]) place('box',edge*w*.26,h*.53,d/2+.04,w*.17,h*.28,.12,0x435f64);
-    } else {
-      const stories=Math.max(2,Math.round(h/3.1));
-      for(let story=1;story<=stories;story++) {
-        const y= h * (story-.4)/stories;
-        for(const edge of [-1,1]) {
-          place('box',0,y,edge*(d/2+.035),w*.77,.8,.14,0x506d70);
-          place('box',edge*(w/2+.035),y,0,.14,.8,d*.68,0x597275);
-        }
+      const leaf=pick(foliage);
+      detail.add('crown',x,y+h*.67,z,w*1.14,h*.75,w*.94,yaw,leaf);
+      for(const offset of [0,2.5,4.3]) {
+        const b=yaw+offset, l=w*(.72+.22*random());
+        detail.add('crown',x+w*.27*Math.sin(b),y+h*(.48+.12*random()),z+w*.26*Math.cos(b),
+          l,l*(.82+.18*random()),l*.87,b,leaf);
       }
-      place('box',0,h+.22,0,w+.5,.44,d+.5,0xece5d1);
-      place('box',-w*.13,h+.73,0,w*.53,.63,d*.51,roof);
-      place('box',w*.17,h+.86,d*.14,1.3,.88,1.2,0x888d82);
     }
   }
-  // Each terrace is divided into residential blocks and planted groves. Their
-  // angular limits follow the climbing avenues, keeping crossings clear.
-  const rows = [[.276,.337,1,1],[.445,.537,2,2],[.662,.735,2,3],[.858,.871,1,3]];
-  rows.forEach(([inner,outer,depth,slots],row)=>{
+  function building(a,r,w,d,h,form) {
+    const [x,y,z]=polar(a,r), yaw=a+(random()-.5)*.23,place=localBuilder(detail,x,y,z,yaw);
+    const tile=pick(tiles), tenement=form==='tenement', roofH=tenement?1.6:2.1;
+    // An inset masonry plinth follows the terrace underneath the uphill facade.
+    place('box',0,-.60,0,w+.32,2.0,d+.32,0x9f9481);
+    place(tenement?'tenement':'house',0,h/2+.33,0,w,h,d,pick(plaster));
+    place('box',0,h+.32,0,w+.66,.35,d+.65,0xb1a187);
+    if(tenement && random()<.27) {
+      place('box',0,h+.68,0,w+.35,.52,d+.38,0xbdb29c);
+      place('box',-w*.09,h+1.46,-d*.12,w*.56,1.22,d*.55,0xbdaf96);
+      place('roof',-w*.09,h+2.5,-d*.12,w*.61,.94,d*.61,pick(tiles));
+    } else {
+      place('roof',0,h+.47+roofH/2,0,w+.80,roofH,d+.84,tile);
+      place('box',0,h+.5+roofH,0,w*.64,.17,.29,0xa38467);
+      place('box',w*.23,h+roofH*.76,0,.46,roofH+.6,.68,0x997a62);
+    }
+    if(tenement) {
+      place('box',0,h*.57,d*.5+.28,w*.56,.28,.86,0xd6cbb1);
+      place('box',0,h*.60,d*.5+.65,w*.55,.52,.1,0x788477);
+    } else if(form==='shop') {
+      place('box',0,2.23,d*.5+.57,w*.82,.20,1.25,pick([0xa5664e,0x72866e,0xc89c65]));
+    }
+  }
+  // Terraces are subdivided by metric frontage. Small adjoining parcels share a lane;
+  // passage widths and building rhythm vary with the district and the available arc.
+  const districts=[
+    {rows:[.285],lane:.309,front:[6.2,9.3],height:1.9},
+    {rows:[.454,.535],lane:.495,front:[5.1,8.2],height:1.35},
+    {rows:[.667,.742],lane:.705,front:[4.4,7.5],height:1.05},
+    {rows:[.863],lane:.881,front:[4.6,8.1],height:1.0},
+  ];
+  districts.forEach(({rows,lane,front,height},district)=>{
     for(let sector=0;sector<SECTOR_COUNT;sector++) {
-      for(let layer=0;layer<depth;layer++) for(let lot=0;lot<slots;lot++) {
-        const r=depth===1 ? (inner+outer)/2 : THREE.MathUtils.lerp(inner,outer,layer/(depth-1));
-        const a=accessAngle(sector,r)+(lot+.5)/slots*sectorArc;
-        const park=(sector*3+lot+row)%7===0 || (row===2 && sector===6);
-        if(park) {
-          for(let k=0;k<8;k++) plant(a+(random()-.5)*sectorArc/slots*.66,r+(random()-.5)*.046,true);
-        } else {
-          const house=row>=2 || (sector+lot)%4===2;
-          const w=(house?5.1:7.1)+random()*2.2, d=(house?4.8:6.3)+random()*2;
-          building(a,r,w,d,house?3.3+random()*2:7+random()*(row===0?10:5),house);
-          plant(a+sectorArc/slots*.27,r, false);
+      const garden=(district===2 && sector===6)||(district===1 && sector===3);
+      const a0=accessAngle(sector,lane), a1=accessAngle(sector+1,lane);
+      const pad=3.0/(154*lane), lo=a0+pad, hi=a1-pad;
+      for(let k=0;k<14;k++) {
+        const a=THREE.MathUtils.lerp(lo,hi,k/14), b=THREE.MathUtils.lerp(lo,hi,(k+1)/14);
+        const alley=(t,offset)=>polar(t,lane+Math.sin(t*13)*.005+offset,.50);
+        faces.quad(alley(a,-.006),alley(a,.006),alley(b,.006),alley(b,-.006),0xb4a488);
+        // Sections of old masonry support the downhill edge of each inhabited ledge.
+        const r=rows.at(-1)+.023, bottom=[polar(a,r+.010,.05),polar(b,r+.010,.05)];
+        const top=[polar(a,r+.010,1.05),polar(b,r+.010,1.05)];
+        faces.quad(bottom[0],bottom[1],top[1],top[0],0x978c78);
+        faces.quad(top[0],top[1],polar(b,r,1.05),polar(a,r,1.05),0xcaba98);
+      }
+      for(const [layer,baseR] of rows.entries()) {
+        const start=accessAngle(sector,baseR), end=accessAngle(sector+1,baseR);
+        let cursor=start+3.0/(baseR*radius(start)), block=0;
+        while(cursor<end) {
+          const density=baseR*radius(cursor), w=THREE.MathUtils.lerp(...front,random()), half=w*.5/density;
+          const a=cursor+half, r=baseR+(.006*Math.sin(a*12+layer))+(random()-.5)*.006;
+          if(a+half+3/density>end) break;
+          const grove=garden || ((sector*2+district*3+block)%16===1);
+          if(grove) {
+            // Reserve the centre of the two public gardens for the civic hall and market.
+            if(!garden || Math.abs(a-(sector+.5)*sectorArc)*density>12) {
+              for(let k=0;k<5;k++) plant(a+(random()-.5)*w/density,r+(random()-.5)*.035,k%4===1);
+            }
+          } else {
+            const form=district===0 || (district===1 && block%3!==0)?'tenement':block%5===0?'shop':'house';
+            building(a,r,w,4.1+random()*2.25,(3.5+random()*1.7)*height+(form==='tenement'?2.8:0),form);
+          }
+          const gap=block%5===2?2.8+random()*2.2:.8+random()*1.6;
+          cursor+=2*half+gap/density;block++;
         }
       }
     }
   });
-  for(let i=0;i<370;i++) {
-    const r=[.20,.405,.624,.821,.935][i%5]+(random()-.5)*.025, a=random()*TAU;
-    const roadDistance=Math.abs(THREE.MathUtils.euclideanModulo(a-accessAngle(0,r)+sectorArc/2,sectorArc)-sectorArc/2)*r*radius(a);
-    if(roadDistance>3.2) plant(a,r,random()>.28);
+  // Public halls occupy the two planted gaps in the street fabric.
+  const landmarks=[
+    {angle:3.5*sectorArc,r:.50,width:13.8,height:6.4,tower:true},
+    {angle:6.5*sectorArc,r:.71,width:19.0,height:4.3,tower:false},
+  ];
+  for(const {angle,r,width,height,tower} of landmarks) {
+    const [x,y,z]=polar(angle,r), place=localBuilder(detail,x,y,z,angle);
+    place('box',0,-.35,0,width+2.5,2.1,8.5,0x9e927d);
+    place('house',0,height/2+.4,0,width,height,6.9,0xd8c5a1);
+    place('roof',0,height+1.82,0,width+1.0,2.85,7.8,tower?0x846b5f:0x728780);
+    if(tower) {
+      const u=-width*.39;
+      place('tenement',u,7.2,-.6,3.9,13.5,3.9,0xd3be97);
+      place('box',u,14.05,-.6,4.4,.58,4.4,0xdaC8a5);
+      place('oct',u,15.18,-.6,3.45,1.8,3.45,0x6b7a70);
+      place('fir',u,17.87,-.6,4.6,3.65,4.6,0x567c74);
+    } else {
+      for(let j=-3;j<=3;j++) {
+        place('box',j*2.8,2.05,4.85,.37,3.8,.37,0x817f68);
+        place('roof',j*2.8,4.17,4.08,3.05,.72,2.3,j%2===0?0xb56d4f:0xc8ad7c);
+      }
+    }
   }
+  for(let i=0;i<89;i++) {
+    const r=[.196,.404,.627,.821,.935][i%5], a=random()*TAU, spread=3+random()*6;
+    for(let k=0;k<4+(i%5);k++) {
+      const t=a+(random()-.5)*spread*2/(r*radius(a)), f=r+(random()-.5)*.026;
+      const nextRoad=Math.min(...Array.from({length:SECTOR_COUNT+1},(_,j)=>
+        Math.abs(THREE.MathUtils.euclideanModulo(t-accessAngle(j,f)+Math.PI,TAU)-Math.PI)))*f*radius(t);
+      if(nextRoad>3.55) plant(t,f,k%5===1);
+    }
+  }
+  serviceQuays(detail);
 }
 
 function beacon(detail) {
@@ -252,10 +388,17 @@ function beacon(detail) {
   const add=(kind,y,w,h,d,color,yaw=0)=>detail.add(kind,0,base+y,0,w,h,d,yaw,color);
   add('oct',.32,33,.65,33,0xc4b99f,Math.PI/8);
   add('oct',.82,22,.7,22,limestone,Math.PI/8);
-  add('box',2.8,11,3.5,10,0xa98970);
+  add('house',2.8,11,3.5,10,0xd6b89a);
+  for(const u of [-1,1]) {
+    const pavilion=localBuilder(detail,u*7.0,base,0,0);
+    pavilion('house',0,2.25,0,4.5,3.2,6.4,0xd9c5a2);
+    pavilion('roof',0,4.74,0,5.2,1.58,7.2,0x647d75);
+  }
+  const parade=localBuilder(detail,0,base,0,0);
+  for(let i=0;i<5;i++) parade('box',0,.82+i*.19,8-i*.59,6.4,.38,.85,0xd7cab1);
   add('box',4.68,12,.45,11,limestone);
   add('taper',12.2,8.7,15.1,8.7,limestone);
-  add('taper',15.12,6.77,2.05,6.77,0xa9654c);
+  add('taper',15.12,8.05,2.05,8.05,0xa9654c);
   add('oct',19.97,8,.52,8,0x506663);
   add('oct',20.47,7.2,.45,7.2,verdigris);
   add('oct',22.05,5.6,3.05,5.6,0xffcf75);
@@ -270,7 +413,7 @@ function beacon(detail) {
 export function createCityLandscape() {
   const group=new THREE.Group();group.name='孤城岛与环岛海堤';
   const random=randomStream(), terrain=new Faces(), detail=details(group);
-  buildGround(terrain,random);roads(terrain);settlement(detail,random);beacon(detail);detail.finish();
+  buildGround(terrain,random);roads(terrain);settlement(detail,terrain,random);beacon(detail);detail.finish();
   const surface=new THREE.MeshLambertMaterial({vertexColors:true});
   const land=new THREE.Mesh(terrain.geometry(),surface);land.name='海岛岩层、梯地与街道';group.add(land);
   const levels=Array(SECTOR_COUNT).fill(0);

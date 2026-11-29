@@ -7,6 +7,9 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { CloudLayer } from './atmosphere.js';
 
+const MOON = new THREE.Color(.48, .66, 1), OVERCAST = new THREE.Color(.28, .36, .44);
+const NIGHT_FOG = new THREE.Color(.035, .055, .09);
+
 export class SkySystem {
   constructor(renderer, scene, shadowSize = 2048) {
     this.renderer = renderer;
@@ -18,14 +21,15 @@ export class SkySystem {
     // Apply this before both the visible sky and the environment bake.
     this.sky.material.uniforms.skyRadiance = {value:.38};
     this.nightUniform={value:0};this.sky.material.uniforms.uNight=this.nightUniform;
-    this.sky.material.fragmentShader = 'uniform float skyRadiance,uNight;\n' +
-      this.sky.material.fragmentShader.replace('gl_FragColor = vec4( retColor, 1.0 );',
+    this.sky.material.uniforms.solarDisc = {value:1};
+    this.sky.material.fragmentShader = 'uniform float skyRadiance,uNight,solarDisc;\n' +
+      this.sky.material.fragmentShader.replace('* sundisk;', '* sundisk * solarDisc;').replace('gl_FragColor = vec4( retColor, 1.0 );',
         'gl_FragColor = vec4(mix(retColor * skyRadiance,vec3(.028,.044,.074),uNight),1.0);');
     this.sky.scale.setScalar(450000);
     const u = this.sky.material.uniforms;
-    u.turbidity.value = 6.5;
+    u.turbidity.value = 3.8;
     u.rayleigh.value = 2.2;
-    u.mieCoefficient.value = 0.005;
+    u.mieCoefficient.value = 0.0028;
     u.mieDirectionalG.value = 0.82;
 
     this.sunElevation = 21;
@@ -70,6 +74,7 @@ export class SkySystem {
 
     // --- environment map -------------------------------------------
     this.cubeRT = new THREE.WebGLCubeRenderTarget(256, {
+      type: THREE.HalfFloatType,
       generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter,
     });
@@ -107,7 +112,6 @@ export class SkySystem {
   /** Bake the sky into a cube map (reflections) + PMREM (IBL). */
   rebuildEnv() {
     const s = this.scene;
-    const prevEnv = s.environment;
     const prevFog = s.fog;
     const prevBg = s.background;
 
@@ -115,7 +119,14 @@ export class SkySystem {
     this.sky.visible = true;
     s.fog = null;
     s.background = null;
+    // Sky irradiance only: directional sunlight is evaluated once by each
+    // BRDF, while visible clouds move independently of this static capture.
+    this.sky.material.uniforms.solarDisc.value = 0;
+    const cloudsVisible = this.clouds.mesh.visible;
+    this.clouds.mesh.visible = false;
     this.cubeCam.update(this.renderer, s);
+    this.clouds.mesh.visible = cloudsVisible;
+    this.sky.material.uniforms.solarDisc.value = 1;
 
     if (this._pmremRT) this._pmremRT.dispose();
     this._pmremRT = this.pmrem.fromCubemap(this.cubeRT.texture);
@@ -124,7 +135,6 @@ export class SkySystem {
 
     s.fog = prevFog;
     s.background = prevBg;
-    if (prevEnv && prevEnv !== this._pmremRT.texture) { /* keep old alive */ }
 
     this.envMap = this.cubeRT.texture;
     this.updateFogFromSky();
@@ -170,28 +180,33 @@ export class SkySystem {
     this._storm = k;
     this.clouds.update(this.time ?? 0,k);
     this.sunLight.intensity = (4.3-k*2.0)*(1-night*.945);
-    this.sunLight.color.set(0xffedd5).lerp(new THREE.Color(.48,.66,1),night);
-    this.hemi.intensity = (0.40+k*0.12)*(1-night*.72);
+    this.sunLight.color.set(0xffedd5).lerp(MOON,night);
+    // Direct moonlight is weak, but diffuse sky/sea fill must still resolve
+    // dark paint outside the finite searchlight cones. Keep daylight exactly
+    // unchanged and share this response across every vessel and camera.
+    this.hemi.intensity = (0.40+k*0.12)*(1+night*2.6);
     // heavy, dark overcast
-    this.sky.material.uniforms.turbidity.value = 6.5 + k * 9.5;
+    this.sky.material.uniforms.turbidity.value = 3.8 + k * 12.2;
     this.sky.material.uniforms.rayleigh.value = 2.2 + k * 0.5;
-    this.sky.material.uniforms.mieCoefficient.value = 0.005 + k * 0.020;
+    this.sky.material.uniforms.mieCoefficient.value = 0.0028 + k * 0.0222;
     this.sky.material.uniforms.mieDirectionalG.value = 0.82 + k * 0.10;
 
     const dens = 0.000145 + k*k*k * 0.00060;
     this.scene.fog.density = dens;
     this.fogDensity = dens;
     if (this.fogColor) {
-      const storm = new THREE.Color(0.34, 0.39, 0.46);
-      this.scene.fog.color.copy(this.fogColor).lerp(storm, k);
-      this.scene.fog.color.lerp(new THREE.Color(.035,.055,.09),night);
+      this.scene.fog.color.copy(this.fogColor).lerp(OVERCAST, k);
+      this.scene.fog.color.lerp(NIGHT_FOG,night);
     }
     if (this.scene.environmentIntensity !== undefined) {
-      this.scene.environmentIntensity = (0.64-k*.16)*(1-night*.92);
+      this.scene.environmentIntensity = (0.64-k*.16)*(1-night*.45);
     }
   }
 
   dispose() {
+    this.clouds.uniforms.uCloudField.value.dispose();
+    this.clouds.mesh.geometry.dispose();
+    this.clouds.mesh.material.dispose();
     this.pmrem.dispose();
     this.cubeRT.dispose();
     this._pmremRT?.dispose();

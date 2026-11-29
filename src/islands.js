@@ -13,6 +13,16 @@ export const ISLANDS=[
   {x:-3250,z:1600,radius:690,height:210,phase:1.0,coast:[.19,.20,-.12,.06]},
   {x:650,z:2380,radius:205,height:72,phase:4.5,coast:[-.26,.12,.09,.05]},
 ];
+const hash=(x,z,seed=0)=>{const v=Math.sin(x*127.1+z*311.7+seed*73.3)*43758.5453;return v-Math.floor(v);};
+function noise(x,z){
+  const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,a=fx*fx*(3-2*fx),b=fz*fz*(3-2*fz);
+  return (hash(ix,iz)*(1-a)+hash(ix+1,iz)*a)*(1-b)+(hash(ix,iz+1)*(1-a)+hash(ix+1,iz+1)*a)*b;
+}
+function relief(x,z,phase){
+  let sum=0,weight=.57,frequency=1;
+  for(let octave=0;octave<5;octave++){sum+=weight*(noise(x*frequency+phase*7,z*frequency-phase*3)-.5);frequency*=2.08;weight*=.47;}
+  return sum;
+}
 // Harmonics describe long ridges, coves and headlands. The same expression
 // generates the shoreline sampler, derivative and GPU land exclusion.
 const COAST=[{n:2,p:1},{n:3,p:-1},{n:5,p:.7},{n:7,p:1.3}];
@@ -23,7 +33,7 @@ export function terrainHeight(I,x,z){
   const dx=x-I.x,dz=z-I.z,a=Math.atan2(dz,dx),r=Math.hypot(dx,dz)/shoreRadius(I,a);
   if(r>=1)return -I.height*(r-1)*.22;
   const ridges=1+.23*r*Math.sin(3*a+I.phase+3*r)+.12*r*Math.sin(9*a-I.phase+7*r);
-  return I.height*Math.pow(1-r,.78)*ridges;
+  return I.height*Math.pow(1-r,.78)*(ridges+.40*relief(dx/I.radius*4,dz/I.radius*4,I.phase));
 }
 export const islandGLSL=()=>`
 uniform vec4 uIslands[${ISLANDS.length}],uIslandShapes[${ISLANDS.length}];uniform float uIslandPhases[${ISLANDS.length}];
@@ -36,7 +46,6 @@ bool islandWater(vec2 p){
   }
   return false;
 }`;
-const hash=(x,z,seed)=>{const v=Math.sin(x*127.1+z*311.7+seed*73.3)*43758.5453;return v-Math.floor(v);};
 /** Instance low-poly trunks/crowns over the actual terrain. A dense canopy
  * and colour/height variation carry the distant silhouette at two draws. */
 function forest(I,group,trunkGeometry,crownGeometry,trunkMaterial,crownMaterial){
@@ -62,23 +71,34 @@ export class Islands {
   constructor(waveUniforms,foamTexture){
     this.group=new THREE.Group();this.group.name='Rocky island archipelago';
     this.uniforms={uIslands:{value:ISLANDS.map(I=>new THREE.Vector4(I.x,I.z,I.radius,I.height))},uIslandPhases:{value:ISLANDS.map(I=>I.phase)},uIslandShapes:{value:ISLANDS.map(I=>new THREE.Vector4(...I.coast))}};
-    const rock=new THREE.MeshStandardMaterial({name:'Weathered coastal rock',vertexColors:true,roughness:.94,metalness:.01,flatShading:true});
-    const n=128,rings=25,foamPos=[],foamUV=[],foamIndices=[];
+    const bumpPixels=new Uint8Array(256*256*4);
+    for(let z=0;z<256;z++)for(let x=0;x<256;x++){const i=(z*256+x)*4,value=Math.round(110+70*relief(x/22,z/22,2));bumpPixels.set([value,value,value,255],i);}
+    const bump=new THREE.DataTexture(bumpPixels,256,256);bump.wrapS=bump.wrapT=THREE.RepeatWrapping;bump.needsUpdate=true;
+    const rock=new THREE.MeshStandardMaterial({name:'Eroded coastal terrain',vertexColors:true,roughness:.94,metalness:.01,bumpMap:bump,bumpScale:.45});
+    const n=128,rings=56,foamPos=[],foamUV=[],foamIndices=[],rockSites=[];
     const trunkGeometry=new THREE.CylinderGeometry(.65,1,1,5),crownGeometry=new THREE.IcosahedronGeometry(1,0);
     const trunkMaterial=new THREE.MeshStandardMaterial({color:0x65513b,roughness:1}),crownMaterial=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,flatShading:true});
-    this.treeCount=0;
+    let treeCount=0;
     for(const I of ISLANDS){
-      const positions=[],colours=[],indices=[];
-      for(let j=0;j<rings;j++)for(let i=0;i<=n;i++){
-        const a=i/n*TAU,r=shoreRadius(I,a)*1.08*(1-j/(rings-1)),x=I.x+Math.cos(a)*r,z=I.z+Math.sin(a)*r,y=terrainHeight(I,x,z);
-        positions.push(x,y,z);
-        const variation=.04*Math.sin(a*53+j*1.9)+.025*Math.cos(a*89-j*2.7),green=Math.min(1,Math.max(0,(y-3)/14));
-        colours.push(.38+variation-green*.20,.39+variation-green*.09,.33+variation-green*.19);
-        if(j<rings-1&&i<n){const b=j*(n+1)+i;indices.push(b,b+n+1,b+1,b+1,b+n+1,b+n+2);}
+      const positions=[],colours=[],uvs=[],indices=[];
+      for(let j=0;j<=rings;j++)for(let i=0;i<=n;i++){
+        const a=i/n*TAU,r=shoreRadius(I,a)*(.012+1.068*(1-j/rings)),x=I.x+Math.cos(a)*r,z=I.z+Math.sin(a)*r,y=terrainHeight(I,x,z);
+        positions.push(x,y,z);uvs.push(x/55,z/55);
+        const slope=Math.hypot(terrainHeight(I,x+2,z)-terrainHeight(I,x-2,z),terrainHeight(I,x,z+2)-terrainHeight(I,x,z-2))/4;
+        const moss=Math.max(0,1-slope*.95)*Math.min(1,Math.max(0,(y-6)/22))*(.55+.45*noise(x/25,z/25));
+        const variation=.035*(noise(x/9,z/9)-.5),wet=1-(1-Math.min(1,Math.max(0,y/9)))*.28;
+        colours.push((.36+variation-moss*.16)*wet,(.37+variation-moss*.05)*wet,(.34+variation-moss*.18)*wet);
+        if(j<rings&&i<n){const b=j*(n+1)+i;indices.push(b,b+n+1,b+1,b+1,b+n+1,b+n+2);}
       }
-      const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(colours,3));geo.setIndex(indices);geo.computeVertexNormals();
+      const centre=positions.length/3;positions.push(I.x,terrainHeight(I,I.x,I.z),I.z);colours.push(.32,.35,.27);uvs.push(I.x/55,I.z/55);
+      const top=rings*(n+1);for(let i=0;i<n;i++)indices.push(centre,top+i+1,top+i);
+      const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(colours,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geo.setIndex(indices);geo.computeVertexNormals();
       const land=new THREE.Mesh(geo,rock);land.castShadow=land.receiveShadow=true;this.group.add(land);
-      this.treeCount+=forest(I,this.group,trunkGeometry,crownGeometry,trunkMaterial,crownMaterial);
+      treeCount+=forest(I,this.group,trunkGeometry,crownGeometry,trunkMaterial,crownMaterial);
+      for(let k=0;k<Math.ceil(I.radius*I.radius*.006);k++){
+        const a=hash(k,I.phase)*TAU,r=shoreRadius(I,a)*Math.sqrt(hash(I.phase,k+21))*.97,x=I.x+Math.cos(a)*r,z=I.z+Math.sin(a)*r,y=terrainHeight(I,x,z);
+        if(y>1&&y<I.height*.8&&hash(k+16,I.phase)<.13)rockSites.push({x,y,z,scale:2.3+hash(k+17,I.phase)*6,angle:a});
+      }
       const base=foamPos.length/3;
       for(let i=0;i<=n;i++)for(const distance of [1.2,20]){
         const a=i/n*TAU,r=shoreRadius(I,a)+distance;
@@ -86,6 +106,21 @@ export class Islands {
         if(i<n&&distance===1.2){const b=base+2*i;foamIndices.push(b,b+1,b+2,b+1,b+3,b+2);}
       }
     }
+    const boulders=new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,1),
+      new THREE.MeshStandardMaterial({color:0x65716b,roughness:.96,bumpMap:bump,bumpScale:.18}),rockSites.length);
+    const transform=new THREE.Object3D(),tint=new THREE.Color();
+    for(const [index,site] of rockSites.entries()){
+      transform.position.set(site.x,site.y+site.scale*.29,site.z);
+      transform.rotation.y=site.angle;
+      transform.scale.set(site.scale,site.scale*.7,site.scale*.84);
+      transform.updateMatrix();
+      boulders.setMatrixAt(index,transform.matrix);
+      boulders.setColorAt(index,tint.setScalar(.78+hash(index,site.x)*.32));
+    }
+    boulders.name='Coastal boulders';
+    boulders.castShadow=boulders.receiveShadow=true;
+    this.group.add(boulders);
+    this.scenery={trees:treeCount,rocks:rockSites.length};
     const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(foamPos,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(foamUV,2));geo.setIndex(foamIndices);
     const mat=new THREE.ShaderMaterial({name:'Wave wash at rock walls',uniforms:{...waveUniforms,uShoreFoam:{value:foamTexture},uShoreNight:{value:0}},transparent:true,depthWrite:false,side:THREE.DoubleSide,
       vertexShader:`${glslWaves()} varying vec2 vUV;varying float vWash;varying vec3 vShore;
@@ -98,6 +133,7 @@ export class Islands {
     this._position=new THREE.Vector3();
     this.sprayDebt=0;
   }
+  get treeCount(){return this.scenery.trees;}
   /** Geometry only: a terrain contact is a breach, never a spring or a
    * separating impulse. DamageModel owns the one-way grounding timeline. */
   contact(physics){

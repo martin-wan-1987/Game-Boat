@@ -1,6 +1,11 @@
 /** Keyboard and Pointer inputs share one press-source map and viewport boundary. */
 import { TSUNAMI_TIERS } from './tsunami.js';
 import { viewport } from './viewport.js';
+const cityKeys = new Map([
+  ['arrowleft','prev'], ['arrowright','next'], ['enter','reinforce'], [' ','reinforce'],
+  ['p','pause'], ['escape','pause'], ['q','exit'],
+]);
+const smoothRudder=(value,want,dt)=>value+(want-value)*Math.min(1,dt*(want===0?2.6:3.4));
 
 export class Input {
   constructor(domElement, hooks = {}) {
@@ -14,8 +19,11 @@ export class Input {
     this.enabled = true;
     this._walkMode = false;
     this.hud = document.getElementById('hud');
+    this.cityHud = document.getElementById('cityHud');
+    this.cityPause = document.getElementById('cityPause');
     this._events = new AbortController();
     this.dom.style.touchAction='none';
+    this.dom.tabIndex=-1;
     this._bind();
   }
   get keys(){return new Set(this.presses.values());}
@@ -27,6 +35,9 @@ export class Input {
     document.querySelector('.touch-note').textContent=value?'方向键行走 · 拖动画面转头':'按住方向转舵 · 拖动画面观察';
   }
   get interactive(){return this.enabled&&this.hud.classList.contains('on')&&!document.querySelector('#help.on,#pause.on');}
+  get viewInteractive(){
+    return this.cityHud.hidden ? this.interactive : this.enabled && this.cityPause.getAttribute('aria-pressed')!=='true';
+  }
   listen(target,type,callback,options={}){target.addEventListener(type,callback,{...options,signal:this._events.signal});}
   release(){
     this.presses.clear();this.contacts.clear();this.rudderTarget=0;this.rudder=0;
@@ -36,7 +47,16 @@ export class Input {
     this.listen(window,'keydown',e=>{
       const k=e.key.toLowerCase();
       if(e.defaultPrevented||([' ','enter'].includes(k)&&e.target.closest?.('button,[role=button]')))return;
-      if(!this.enabled||!this.hud.classList.contains('on'))return;
+      if(!this.enabled)return;
+      if(!this.cityHud.hidden){
+        const action=cityKeys.get(k);
+        if(action){
+          e.preventDefault();
+          if(!e.repeat && (this.viewInteractive || action==='pause' || action==='exit'))this.hooks.onCityAction(action);
+        }
+        return;
+      }
+      if(!this.hud.classList.contains('on'))return;
       if(e.repeat){e.preventDefault();return;}
       if(['p','escape','h'].includes(k)){
         this.release();
@@ -64,6 +84,7 @@ export class Input {
       if(k===',')this.hooks.onGunSide?.(-1);
       if(k==='.')this.hooks.onGunSide?.(1);
       if(k==='t')this.hooks.onPeriscope?.();
+      if(k==='b')this.hooks.onMissile?.();
       if(['w','a','s','d'].includes(k))e.preventDefault();
     });
     this.listen(window,'keyup',e=>this.presses.delete(`key:${e.key.toLowerCase()}`));
@@ -71,13 +92,15 @@ export class Input {
     this.listen(window,'safeareachange',()=>this.release());
     this.listen(document,'visibilitychange',()=>{if(document.hidden)this.release();});
     this.listen(this.dom,'pointerdown',e=>{
-      if(!this.interactive||!viewport.contains(e.clientX,e.clientY))return;
+      if(!this.viewInteractive||!viewport.contains(e.clientX,e.clientY))return;
       this.contacts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      // The next keyboard command belongs to the scene after touching the canvas.
+      this.dom.focus({preventScroll:true});
       this.dom.setPointerCapture(e.pointerId);e.preventDefault();
     });
     this.listen(this.dom,'pointermove',e=>{
       if(!this.contacts.has(e.pointerId))return;
-      if(!this.interactive||!viewport.contains(e.clientX,e.clientY)){this.contacts.delete(e.pointerId);return;}
+      if(!this.viewInteractive||!viewport.contains(e.clientX,e.clientY)){this.contacts.delete(e.pointerId);return;}
       const before=gesture(this.contacts);
       this.contacts.set(e.pointerId,{x:e.clientX,y:e.clientY});
       const after=gesture(this.contacts);
@@ -86,7 +109,7 @@ export class Input {
       e.preventDefault();
     });
     for(const type of ['pointerup','pointercancel','lostpointercapture'])this.listen(this.dom,type,e=>this.contacts.delete(e.pointerId));
-    this.listen(this.dom,'wheel',e=>{if(this.interactive&&viewport.contains(e.clientX,e.clientY))this.hooks.onZoom?.(e.deltaY);},{passive:true});
+    this.listen(this.dom,'wheel',e=>{if(this.viewInteractive&&viewport.contains(e.clientX,e.clientY))this.hooks.onZoom?.(e.deltaY);},{passive:true});
     this.listen(this.dom,'contextmenu',e=>e.preventDefault());
     for(const el of document.querySelectorAll('[data-hold-key]')){
       el.style.touchAction='none';
@@ -107,22 +130,26 @@ export class Input {
       stop:()=>this.setThrottle(0),run:()=>this.hooks.onToggleRun?.(),reset:()=>this.hooks.onReset?.(),
       'main-fire':()=>this.hooks.onMainFire?.(),'salvo':()=>this.hooks.onSalvo?.(),
       'port-guns':()=>this.hooks.onGunSide?.(-1),'starboard-guns':()=>this.hooks.onGunSide?.(1),
-      periscope:()=>this.hooks.onPeriscope?.()};
+      periscope:()=>this.hooks.onPeriscope?.(),'aim-reset':()=>this.hooks.onAimReset?.()};
     for(const el of document.querySelectorAll('[data-input-action]'))this.listen(el,'click',()=>{
-      this.release();actions[el.dataset.inputAction]();
+      if(['pause','help','reset'].includes(el.dataset.inputAction))this.release();
+      actions[el.dataset.inputAction]();
     });
     for(const el of document.querySelectorAll('button[data-panel]'))this.listen(el,'click',()=>{
-      this.release();this.hud.dataset.panel=el.dataset.panel;
-      for(const b of document.querySelectorAll('button[data-panel]'))b.setAttribute('aria-pressed',String(b===el));
+      this.release();this.setPanel(el.dataset.panel);
     });
+  }
+  setPanel(panel){
+    this.hud.dataset.panel=panel;
+    for(const b of document.querySelectorAll('button[data-panel]'))b.setAttribute('aria-pressed',String(b.dataset.panel===panel));
   }
   nudgeThrottle(delta){this.setThrottle(this.throttle+delta);}
   setThrottle(value){this.throttle=Math.max(-.35,Math.min(1,value));this.hooks.onThrottle?.(this.throttle);}
-  update(dt){
+  update(dt,response){
     if(!this.interactive||this.walkMode){this.rudder=0;return;}
     const keys=this.keys,want=Number(keys.has('d'))-Number(keys.has('a'));
     this.rudderTarget=want;
-    this.rudder+=(want-this.rudder)*Math.min(1,dt*(want===0?2.6:3.4));
+    this.rudder=(response??smoothRudder)(this.rudder,want,dt);
   }
   dispose(){this.release();this._events.abort();}
 }

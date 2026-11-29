@@ -98,9 +98,12 @@ check('dry gravity / flat-water stability / measured re-entry flux',()=>{
  return {vessels};
 });
 check('matched large-wave response versus original solver',()=>{
- let source=execFileSync('git',['show','HEAD:src/physics.js'],{encoding:'utf8'});
+ // Fixed pre-entrainment solver; comparing to HEAD would start comparing
+ // the candidate to itself as soon as its physics changes were committed.
+ const baseline='8c8ca2349cf29c6867f804f78b01d1cc170031f5';
+ let source=execFileSync('git',['show',baseline+':src/physics.js'],{encoding:'utf8'});
  source=source.replace(/from 'three'/g,`from '${import.meta.resolve('three')}'`).replace(/from '(\.\/[^']+)'/g,(_,p)=>`from '${new URL('../src/'+p.slice(2),import.meta.url).href}'`);
- fs.writeFileSync(output+'/physics-baseline.mjs',source);return {baselineSaved:output+'/physics-baseline.mjs',comparison:'see matched-response.json'};
+ fs.writeFileSync(output+'/physics-baseline.mjs',source);return {baseline,baselineSaved:output+'/physics-baseline.mjs',comparison:'see matched-response.json'};
 });
 // Dynamic import after writing the original module, preserving the production
 // hull and exactly identical incident packets in both runs.
