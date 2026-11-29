@@ -28,13 +28,19 @@ function houbeiWheelhouse(g,M,S){
   const head={y:roof.y-.20,points:eaves};
   mesh(g,ringSolid([sill,head,{y:roof.y+.035,points:eaves}]).geometry,M.grey);
 
-  // Walk from one beam across the windscreen to the opposite beam.
-  // The same sill and eaves that form the brow also locate every pane.
-  const front=ring=>{
-    const [a,b,c,d]=ring.points;
-    return [[bridge.x,a[1]],a,b,c,d,[bridge.x,d[1]]].map(([x,z])=>new THREE.Vector3(x,ring.y,z));
-  };
-  const bottom=front(sill),top=front(head);
+  foreWindows(g,M.glass,foreProfile(sill,bridge.x),foreProfile(head,bridge.x));
+}
+// Follow the two shoulders and the forward face of a chamfered house.
+function foreProfile(ring,endX){
+  const [a,b,c,d]=ring.points;
+  return [[endX,a[1]],a,b,c,d,[endX,d[1]]].map(([x,z])=>new THREE.Vector3(x,ring.y,z));
+}
+function facePanel(g,material,upperLeft,upperRight,lowerLeft,lowerRight){
+  const pane=new THREE.PlaneGeometry(1,1);
+  [upperLeft,upperRight,lowerLeft,lowerRight].forEach((p,i)=>pane.attributes.position.setXYZ(i,p.x,p.y,p.z));
+  pane.computeVertexNormals();mesh(g,pane,material);
+}
+function foreWindows(g,glass,bottom,top){
   for(let i=0;i<top.length-1;i++){
     const edge=top[i+1].clone().sub(top[i]);
     const bays=Math.max(1,Math.round(edge.length()/1.45));
@@ -43,10 +49,7 @@ function houbeiWheelhouse(g,M,S){
       .lerp(top[i].clone().lerp(top[i+1],u),v).add(outset);
     for(let bay=0;bay<bays;bay++){
       const left=(bay+.06)/bays,right=(bay+.94)/bays;
-      const pane=new THREE.PlaneGeometry(1,1);
-      const corners=[onPane(left,.94),onPane(right,.94),onPane(left,.08),onPane(right,.08)];
-      corners.forEach((p,j)=>pane.attributes.position.setXYZ(j,p.x,p.y,p.z));
-      pane.computeVertexNormals();mesh(g,pane,M.glass);
+      facePanel(g,glass,onPane(left,.94),onPane(right,.94),onPane(left,.08),onPane(right,.08));
     }
   }
 }
@@ -234,6 +237,22 @@ function iowaDetails(g,M,S){
   box(crane,M.dark,lineX,blockY,0,.34,.43,.29);
   return battleshipDetails(g,M,S);
 }
+function typhoonSailWindows(g,M,S){
+  const sail=S.houses[0],[base,roof]=sail.rings;
+  const endX=sail.x+sail.l1*.10;
+  const lower=foreProfile(base,endX),upper=foreProfile(roof,endX);
+  // Both edges of the metal surround follow the taper of the actual sail.
+  const frameEdge=drop=>upper.map((point,i)=>{
+    const v=point.clone().lerp(lower[i],drop/(roof.y-base.y));
+    v.x+=(v.x-sail.x)*.014;
+    v.z+=(v.z-sail.z)*.014;
+    return v;
+  });
+  const sill=frameEdge(1.48),head=frameEdge(.26);
+  for(let i=0;i<head.length-1;i++)facePanel(g,M.steel,head[i],head[i+1],sill[i],sill[i+1]);
+  M.glass.color.set(0x698491);
+  foreWindows(g,M.glass,sill,head);
+}
 function typhoonDetails(g,M,S){
   const rubber=new THREE.MeshStandardMaterial({color:0x3a4042,roughness:.72,metalness:.07});
   const panel=new THREE.MeshStandardMaterial({color:0x383e40,roughness:.77,metalness:.05});
@@ -256,13 +275,10 @@ function typhoonDetails(g,M,S){
   const periscope=new Periscope(S.periscope);g.add(periscope.group);
   const sternFin=(y,x,l,w)=>({y,points:chamferPlan(x,0,l,w,w*.35)});
   mesh(g,ringSolid([sternFin(-.2,-74.3,19.4,2.3),sternFin(5.4,-75.4,10.8,1.52),sternFin(11.1,-77.3,5.65,.86)]).geometry,rubber);
-  const windowY=sail.y1-.86;
-  const windowZ=(sail.w1+(sail.w0-sail.w1)*.86/(sail.y1-sail.y0))/2+.045;
   for(const side of [-1,1]){
     const tail=[[-78.8,side*4.0],[-80.0,side*14.1],[-76.9,side*14.25],[-70.2,side*4.5]];
     mesh(g,ringSolid([{y:-.38,points:tail},{y:.10,points:tail}]).geometry,rubber);
     fairing(g,rubber,side*5,[[-84.1,-4.7,.72,.67],[-81.7,-4.65,.90,.85],[-76.2,-4.2,1.38,1.25],[-69.5,-3.6,2.20,1.85]]);
-    for(let x=-20.3;x<=-10;x+=1.65)box(g,M.glass,x,windowY,side*windowZ,1.04,.55,.07);
   }
   return {periscope};
 }
@@ -272,4 +288,4 @@ export const createLiaoning=o=>createNavalVessel(LIAONING,{...o,glazing:liaoning
 export const createSpirit=o=>createNavalVessel(SPIRIT,{...o,decorate:spiritDetails,glazing:none,fittings:none});
 export const createYamato=o=>createNavalVessel(YAMATO,{...o,decorate:yamatoDetails});
 export const createIowa=o=>createNavalVessel(IOWA,{...o,decorate:iowaDetails});
-export const createTyphoon=o=>createNavalVessel(TYPHOON,{...o,decorate:typhoonDetails,glazing:none,fittings:none});
+export const createTyphoon=o=>createNavalVessel(TYPHOON,{...o,decorate:typhoonDetails,glazing:typhoonSailWindows,fittings:none});
