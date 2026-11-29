@@ -157,6 +157,43 @@ function fittings(g,m,loft){
   }
   for(let x=-119;x<171;x+=28)for(const side of [-1,1])box(g,m.red,x,y+1.1,side*29,.8,1.3,.5);
 }
+function bridgeWing(g,paint,side){
+  const wing=new THREE.Group();
+  wing.position.x=-172;
+  wing.scale.z=side;
+  g.add(wing);
+
+  const root=21.5,tip=37.5,length=13,post=32;
+  const deck=27.725,landing=S.deckY+4.4,mid=(root+tip)/2;
+  // Both transverse frames carry the wing down to the first accommodation
+  // deck. Each plate includes its haunch, upright and diagonal in one profile.
+  const frame=new THREE.Shape();
+  frame.moveTo(root,deck-.45);
+  frame.lineTo(tip,deck-.45);
+  frame.lineTo(tip,deck-1.35);
+  frame.lineTo(post+2.1,deck-1.55);
+  frame.quadraticCurveTo(post,deck-1.8,post,deck-4);
+  frame.lineTo(post,landing);
+  frame.lineTo(post-1.35,landing);
+  frame.lineTo(post-1.35,deck-7.1);
+  frame.lineTo(root+2.6,landing);
+  frame.lineTo(root+.65,landing);
+  frame.lineTo(post-1.65,deck-4.65);
+  frame.quadraticCurveTo(post-.45,deck-1.8,post-3.6,deck-1.65);
+  frame.lineTo(root,deck-1.65);
+  frame.closePath();
+
+  const thickness=.8;
+  const plate=new THREE.ExtrudeGeometry(frame,{depth:thickness,bevelEnabled:false,curveSegments:4});
+  plate.rotateY(-Math.PI/2);
+  box(wing,paint,0,landing-.3,(root+post)/2,length,.6,post-root);
+  box(wing,paint,0,deck-.225,mid,length,.45,tip-root);
+  for(const end of [-1,1]){
+    mesh(wing,plate,paint,end*(length-thickness)/2+thickness/2,0,0);
+    box(wing,paint,end*(length-.3)/2,deck+.55,mid,.3,1.1,tip-root);
+  }
+  box(wing,paint,0,deck+.55,tip-.15,length-.6,1.1,.3);
+}
 function accommodation(g,m){
   const base=S.deckY;
   for(let level=0;level<5;level++){
@@ -177,14 +214,7 @@ function accommodation(g,m){
   for(const side of [-1,1])box(g,m.cream,-174,28.7,side*21.7,35,3.4,.4);
   for(let z=-20;z<=20;z+=3.5){box(g,m.glass,-156.3,28.8,z,.07,2.7,3.1);box(g,m.cream,-156.2,28.8,z+1.55,.38,3.4,.18);}
   for(const side of [-1,1]){
-    const wingEdge=side*37.5;
-    box(g,m.cream,-172,27.4,side*29.5,13,.65,16);
-    rail(g,m.rail,[[-178.5,side*22],[-178.5,wingEdge],[-165.5,wingEdge],[-165.5,side*22]],27.75);
-    box(g,m.cream,-166,28.25,side*33, .42,1.05,9);
-    for(const x of [-177,-167]){
-      tube(g,m.cream,[x,base+9,side*24.1],[x,27.08,side*35.8],.56);
-      tube(g,m.cream,[x,base+14,side*25.5],[x,24,side*32.6],.32);
-    }
+    bridgeWing(g,m.cream,side);
     // Lifeboats under davits, without crew.
     const boat=new THREE.Group();boat.position.set(-200,base+8,side*29);g.add(boat);
     const hull=mesh(boat,new THREE.SphereGeometry(1,18,8,0,Math.PI*2,Math.PI/2,Math.PI/2),m.orange);
