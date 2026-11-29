@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 
-export const SECTOR_COUNT = 8;
+import {cityCoast, CITY_SCALE, SECTOR_COUNT, STEPS_PER_SECTOR, oldRadius as radius} from './city-coast.js';
+import {housingPlots, accessAngle, QUAY_ANGLES, PORT_ANGLE, RESPONSE_BAY, HOUSING_RADIUS} from './city-parcels.js';
+import {buildAirport, buildHousing, buildPort} from './city-facilities.js';
+
+export {SECTOR_COUNT};
 export const wallHeight = level => 8 + 2.5 * level;
+const wallInnerCrest = 3.85;
 const TAU = Math.PI * 2;
 const sectorArc = TAU / SECTOR_COUNT;
-const stepsPerSector = 18;
-const slices = stepsPerSector * SECTOR_COUNT;
+const slices = STEPS_PER_SECTOR * SECTOR_COUNT;
+const baseCoast = cityCoast();
+const trafficRoad = .905;
 
-function radius(angle) {
-  return 154 + 8 * Math.cos(2 * angle - 0.4) + 6.5 * Math.sin(3 * angle + 0.2)
-    + 4 * Math.sin(5 * angle - 0.8) + 2.1 * Math.cos(8 * angle);
-}
-
-export function shorePoint(angle) {
-  const r = radius(angle);
+function radial(angle, r) {
   return {x: Math.sin(angle) * r, z: Math.cos(angle) * r};
 }
 
@@ -34,14 +34,8 @@ function ground(angle, r) {
 }
 
 function polar(angle, fraction, elevation = 0) {
-  const p = shorePoint(angle);
+  const p = radial(angle,radius(angle));
   return [p.x * fraction, ground(angle, fraction) + elevation, p.z * fraction];
-}
-
-// Interpolate the *same* vertices for the wall, its rails, joints and wave-return lip.
-function coastal(angle, offset, y) {
-  const r = radius(angle) + offset;
-  return [Math.sin(angle) * r, y, Math.cos(angle) * r];
 }
 
 const colors = new Map();
@@ -82,7 +76,8 @@ function buildGround(faces, random) {
       const [inner,y0] = hill[j-1], [outer,y1] = hill[j];
       const steep = (y0 - y1)/(154*(outer-inner));
       const color = outer > 1 ? 0x545b59 : steep > .65 ? 0x887f6e : steep > .36 ? 0x7c835f : 0x819468;
-      faces.quad(polar(a,inner),polar(a,outer),polar(b,outer),polar(b,inner),color,.94+.09*random());
+      const shade=.94+.09*random();
+      if (outer <= .998) faces.quad(polar(a,inner),polar(a,outer),polar(b,outer),polar(b,inner),color,shade);
     }
   }
 }
@@ -93,9 +88,22 @@ function roads(faces) {
       point(right,(i+1)/count),point(left,(i+1)/count),color);
   }
   const ringPoint = (r,t) => polar(TAU*t,r,.32);
-  for (const r of [.145,.37,.585,.793,.905]) {
+  for (const r of [.145,.37,.585,.793,trafficRoad]) {
     roadStrip(r-.014,r+.014,ringPoint,0xd9c7a1,slices);
     roadStrip(r-.009,r+.009,(fraction,t)=>polar(TAU*t,fraction,.38),0x666d69,slices);
+  }
+  // Three emergency vehicles share a pull-off on the uphill side of each ring sector.
+  for(let sector=0;sector<SECTOR_COUNT;sector++) {
+    const center=(sector+.5)*sectorArc+RESPONSE_BAY.angleFromSectorCenter;
+    const angle=t=>center+(t*2-1)*RESPONSE_BAY.berthAngleSpacing*1.45;
+    const bayPoint=(lane,t)=>{
+      const {x,y,z}=roadPoint(angle(t),lane);
+      return [x/CITY_SCALE,y/CITY_SCALE+.055,z/CITY_SCALE];
+    };
+    roadStrip(RESPONSE_BAY.offset+1.5,1.75,bayPoint,0xa49c87,8);
+    roadStrip(RESPONSE_BAY.offset+1.27,1.75,(n,t)=>{
+      const [x,y,z]=bayPoint(n,t);return [x,y+.025,z];
+    },0x73756b,8);
   }
   // Radial climbing roads wind sideways through the terrace cuts.
   for (let index=0;index<SECTOR_COUNT;index++) {
@@ -108,17 +116,16 @@ function roads(faces) {
   }
 }
 
-function accessAngle(index,r) {
-  const a = index * sectorArc;
-  return a + .10 * Math.sin(8 * r + a) + .025 * Math.sin(15 * r - 2 * a);
-}
-
 // The surface is swept from an outer toe, up a battered face, across the crest,
 // and down its city side. All sections sample identical angles at their joints.
-function wallGeometry(index,level,selected) {
+function wallGeometry(index,level,selected,coast) {
+  const coastal=(angle,offset,y)=>{
+    const p=radial(angle,coast.radius(angle)+offset);
+    return [p.x,y,p.z];
+  };
   const faces = new Faces(), h = wallHeight(level), start = index * sectorArc;
   const profile = [[3.4,-4],[3.4,1.1],[2.4,1.75],[.45,h-1.15],[.98,h-.65],
-    [.98,h],[-3.85,h],[-3.85,h-.5],[-4.55,1.3],[-4.55,-4]];
+    [.98,h],[-wallInnerCrest,h],[-wallInnerCrest,h-.5],[-4.55,1.3],[-4.55,-4]];
   const concrete = [0x59666a,0xabb3ad,0x99a39f,0x77888b,0xd5d8cd,0xc5c9bd,0x82918f,0x8e9894,0x687773];
   function sweep(a,b,cross,shade) {
     for (let j=1;j<cross.length;j++) {
@@ -138,7 +145,7 @@ function wallGeometry(index,level,selected) {
     end(a,cross,false,color);end(b,cross,true,color);
   }
   const trim = selected ? 0xffb94e : 0x668c88;
-  for(let i=0;i<stepsPerSector;i++) {
+  for(let i=0;i<STEPS_PER_SECTOR;i++) {
     const a = start + i*TAU/slices, b = start + (i+1)*TAU/slices;
     sweep(a,b,profile,concrete);
     // The high-visibility line is mounted on the front fascia and the coping.
@@ -205,13 +212,19 @@ function surfaceFinish(kind) {
 }
 
 // Repeated structures share one GPU instance batch per primitive and finish.
-function details(root) {
+function cityFinishes() {
   const cube=new THREE.BoxGeometry(1,1,1);
   const geometries = {
     box:cube,house:cube,tenement:cube,oct:new THREE.CylinderGeometry(.5,.5,1,8),
     taper:new THREE.CylinderGeometry(.34,.5,1,12), roof:tiledRoof(),
     fir:new THREE.ConeGeometry(.5,1,6), crown:new THREE.IcosahedronGeometry(.5,0),
   };
+  const plain = new THREE.MeshLambertMaterial();
+  const materials = {house:surfaceFinish('house'),tenement:surfaceFinish('tenement'),roof:surfaceFinish('roof')};
+  return {geometries,materials,plain};
+}
+
+function details(root,{geometries,materials,plain}) {
   const batches = new Map(), matrix = new THREE.Object3D();
   function add(type,x,y,z,sx,sy,sz,angle,color) {
     matrix.position.set(x,y,z);matrix.rotation.set(0,angle,0);matrix.scale.set(sx,sy,sz);matrix.updateMatrix();
@@ -219,13 +232,12 @@ function details(root) {
     batches.get(type).push([matrix.matrix.clone(),color]);
   }
   function finish() {
-    const plain = new THREE.MeshLambertMaterial();
     for(const [type,items] of batches) {
-      const material=['house','tenement','roof'].includes(type)?surfaceFinish(type):plain;
+      const material=materials[type] ?? plain;
       const mesh=new THREE.InstancedMesh(geometries[type],material,items.length);
       mesh.name=`城镇细部 ${type}`;
       items.forEach(([transform,color],index)=>{mesh.setMatrixAt(index,transform);mesh.setColorAt(index,pigment(color));});
-      mesh.computeBoundingSphere();root.add(mesh);
+      mesh.computeBoundingSphere();mesh.castShadow=mesh.receiveShadow=true;root.add(mesh);
     }
   }
   return {add,finish};
@@ -236,9 +248,7 @@ function localBuilder(detail,x,base,z,yaw) {
   return (type,u,y,v,w,h,d,color,turn=0)=>detail.add(type,x+u*c+v*s,base+y,z-u*s+v*c,w,h,d,yaw+turn,color);
 }
 
-function serviceQuays(detail) {
-  for(const a of [.62, 2.55, 4.70]) {
-    const [x,,z]=coastal(a,0,0), place=localBuilder(detail,x,0,z,a);
+function serviceQuay(place) {
     // The deck is supported on paired timber piles and floats above mean sea level.
     place('box',0,3.1,7.2,24,1.2,6.4,0x796951);
     for(let u=-10;u<=10;u+=5) for(const v of [4.8,9.6]) {
@@ -255,26 +265,27 @@ function serviceQuays(detail) {
     place('oct',0,7.6,6.7,1.0,8.0,1.0,0xb3a480);
     place('box',.8,11.52,6.7,5.9,.44,.5,0x8a8167);
     place('box',3.48,9.85,6.7,.12,3.0,.12,0x4a4f48);
-  }
 }
 
-function settlement(detail,faces,random) {
+function settlement(detail,faces,random,clearPlot) {
   const plaster=[0xe3d4b5,0xe8cba9,0xe7dbbd,0xcbbba5,0xd5b498,0xd4cfb9];
   const tiles=[0xa35c46,0xc07b59,0x8b5749,0xab7056,0x8d796c,0xc18760,0x777d77];
   const foliage=[0x3d6349,0x668355,0x6f8556,0x4d7450,0x547f5d];
   const pick = colors => colors[Math.floor(random()*colors.length)];
   function plant(a,r,conifer) {
     const [x,y,z]=polar(a,r), h=3.6+random()*4.9, w=h*(.49+.24*random()), yaw=random()*TAU;
-    detail.add('oct',x,y+h*.19,z,.46,h*.52,.46,yaw,0x74664f);
+    // Consume the same seed stream when a construction plot requires a clearing.
+    const add=clearPlot(x*CITY_SCALE,z*CITY_SCALE,w*CITY_SCALE*.65) ? () => {} : detail.add;
+    add('oct',x,y+h*.19,z,.46,h*.52,.46,yaw,0x74664f);
     if(conifer) {
-      detail.add('fir',x,y+h*.49,z,w,h*.65,w,yaw,pick(foliage));
-      detail.add('fir',x,y+h*.75,z,w*.72,h*.58,w*.70,yaw+.5,0x4f7956);
+      add('fir',x,y+h*.49,z,w,h*.65,w,yaw,pick(foliage));
+      add('fir',x,y+h*.75,z,w*.72,h*.58,w*.70,yaw+.5,0x4f7956);
     } else {
       const leaf=pick(foliage);
-      detail.add('crown',x,y+h*.67,z,w*1.14,h*.75,w*.94,yaw,leaf);
+      add('crown',x,y+h*.67,z,w*1.14,h*.75,w*.94,yaw,leaf);
       for(const offset of [0,2.5,4.3]) {
         const b=yaw+offset, l=w*(.72+.22*random());
-        detail.add('crown',x+w*.27*Math.sin(b),y+h*(.48+.12*random()),z+w*.26*Math.cos(b),
+        add('crown',x+w*.27*Math.sin(b),y+h*(.48+.12*random()),z+w*.26*Math.cos(b),
           l,l*(.82+.18*random()),l*.87,b,leaf);
       }
     }
@@ -380,7 +391,6 @@ function settlement(detail,faces,random) {
       if(nextRoad>3.55) plant(t,f,k%5===1);
     }
   }
-  serviceQuays(detail);
 }
 
 function beacon(detail) {
@@ -410,20 +420,116 @@ function beacon(detail) {
   add('oct',27.1,.26,1.35,.26,0xe7d7b2);
 }
 
+// The original streets and buildings stay in their design coordinates. The
+// foreshore and reclaimed surface use the same radial cross-section as queries.
+const harborDeck = 5.5;
+function coastalGround(angle,r,coast) {
+  const base = baseCoast.radius(angle), rim = coast.radius(angle);
+  const original = distance=>ground(angle,distance/base)*CITY_SCALE;
+  if (r <= base) return original(r);
+  const fillHeight = distance=>THREE.MathUtils.lerp(original(base),harborDeck,
+    THREE.MathUtils.smoothstep(distance-base,0,6));
+  if(r<=rim) return fillHeight(r);
+  const outside=r-rim;
+  return original(base+outside)+(fillHeight(rim)-original(base))*Math.max(0,1-outside/(.048*base));
+}
+
+function foreshoreGeometry(coast) {
+  const faces=new Faces();
+  function point(angle,r,up=0) {
+    const p=radial(angle,r);
+    return [p.x,coastalGround(angle,r,coast)+up,p.z];
+  }
+  function cross(a) {
+    const b=baseCoast.radius(a), c=coast.radius(a), width=c-b;
+    return [b*.998,b,b+Math.min(width,6),c,c+b*.018,c+b*.048,c+b*.10];
+  }
+  const palette=[0x82816b,0x9b9980,0x9d9e7c,0x77796a,0x686a60,0x545b59];
+  for(let i=0;i<slices;i++) {
+    const a=i*TAU/slices,b=(i+1)*TAU/slices,r0=cross(a),r1=cross(b);
+    for(let j=1;j<r0.length;j++) {
+      if(r0[j]===r0[j-1] && r1[j]===r1[j-1]) continue;
+      faces.quad(point(a,r0[j-1]),point(a,r0[j]),point(b,r1[j]),point(b,r1[j-1]),palette[j-1]);
+    }
+    // A concrete maintenance path follows the inner edge of the reclaimed quay.
+    const strip=(t,offset)=>Math.max(baseCoast.radius(t),coast.radius(t)-offset);
+    if(Math.max(r0[3]-r0[1],r1[3]-r1[1])>5) {
+      faces.quad(point(a,strip(a,8.8),.09),point(a,strip(a,5),.09),
+        point(b,strip(b,5),.09),point(b,strip(b,8.8),.09),0xc0bba2);
+    }
+  }
+  return faces.geometry();
+}
+
+function cityPoint(angle,fraction,up=0) {
+  const [x,y,z]=polar(angle,fraction,up);
+  return {x:x*CITY_SCALE,y:y*CITY_SCALE,z:z*CITY_SCALE,heading:angle};
+}
+
+function roadPoint(angle,lane=0) {
+  const p=cityPoint(angle,trafficRoad,.39);
+  if(lane===0) return p;
+  const next=cityPoint(angle+.001,trafficRoad), dx=next.x-p.x, dz=next.z-p.z, run=Math.hypot(dx,dz);
+  const x=p.x+lane*dz/run, z=p.z-lane*dx/run, a=Math.atan2(x,z);
+  return {x,z,y:CITY_SCALE*(.39+ground(a,Math.hypot(x,z)/(CITY_SCALE*radius(a)))),heading:Math.atan2(dx,dz)};
+}
+
+// Foundations tie a level floor to every corner of its sloping site.
+function foundation(detail,site,width,depth,heightAt) {
+  const {x,z,heading}=site, c=Math.cos(heading), s=Math.sin(heading);
+  const heights=[];
+  for(const u of [-width/2,0,width/2]) for(const v of [-depth/2,0,depth/2])
+    heights.push(heightAt(x+u*c+v*s,z-u*s+v*c));
+  const floor=Math.max(...heights)+.18, bottom=Math.min(...heights)-.65;
+  detail.add('box',x,(floor+bottom)/2,z,width,floor-bottom,depth,heading,0x918b79);
+  return floor;
+}
+
 export function createCityLandscape() {
   const group=new THREE.Group();group.name='孤城岛与环岛海堤';
-  const random=randomStream(), terrain=new Faces(), detail=details(group);
-  buildGround(terrain,random);roads(terrain);settlement(detail,terrain,random);beacon(detail);detail.finish();
+  const oldTown=new THREE.Group();
+  oldTown.scale.setScalar(CITY_SCALE);group.add(oldTown);
+  const finishes=cityFinishes(), random=randomStream(), terrain=new Faces(), detail=details(oldTown,finishes);
+  const airfield=cityPoint(3.5*sectorArc+.249,.495,1.35);
+  const basePlots=housingPlots(0);
+  const clearPlot=(x,z,margin)=>Math.hypot(x-airfield.x,z-airfield.z)<16.5+margin ||
+    basePlots.some(p=>Math.hypot(x-p.x,z-p.z)<HOUSING_RADIUS+margin);
+  buildGround(terrain,random);roads(terrain);settlement(detail,terrain,random,clearPlot);beacon(detail);detail.finish();
   const surface=new THREE.MeshLambertMaterial({vertexColors:true});
-  const land=new THREE.Mesh(terrain.geometry(),surface);land.name='海岛岩层、梯地与街道';group.add(land);
+  const land=new THREE.Mesh(terrain.geometry(),surface);land.name='海岛岩层、梯地与街道';
+  land.castShadow=land.receiveShadow=true;oldTown.add(land);
+  const logistics=details(group,finishes);
+  const originalGround=(x,z)=>coastalGround(Math.atan2(x,z),Math.hypot(x,z),baseCoast);
+  airfield.y=foundation(logistics,airfield,21.65,21.45,originalGround)+1.34;
+  buildAirport(localBuilder(logistics,airfield.x,airfield.y,airfield.z,airfield.heading));
+  logistics.finish();
+
+  let coast=baseCoast, expansions=0;
+  const foreshore=new THREE.Mesh(foreshoreGeometry(coast),surface);foreshore.name='城外岸台与填海区';
+  foreshore.castShadow=foreshore.receiveShadow=true;group.add(foreshore);
+  function makeQuay(angle,offset,build) {
+    const model=new THREE.Group(), batch=details(model,finishes);
+    build(localBuilder(batch,0,0,0,0));batch.finish();
+    group.add(model);model.rotation.y=angle;
+    const move=()=>{
+      const p=radial(angle,coast.radius(angle)+offset);
+      model.position.set(p.x,0,p.z);
+    };
+    move();return {model,move};
+  }
+  const quays=QUAY_ANGLES.map(angle=>makeQuay(angle,0,serviceQuay));
+  // The berth reference is the centre of the hull, outboard of the fenders.
+  const port=makeQuay(PORT_ANGLE,39,buildPort);port.model.name='城港货运泊位';
+  quays.push(port);
+
   const levels=Array(SECTOR_COUNT).fill(0);
   let selected=-1;
   const walls=levels.map((level,index)=>{
-    const mesh=new THREE.Mesh(wallGeometry(index,level,false),surface);
-    mesh.name=`环岛海堤 ${index+1}`;group.add(mesh);return mesh;
+    const mesh=new THREE.Mesh(wallGeometry(index,level,false,coast),surface);
+    mesh.name=`环岛海堤 ${index+1}`;mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);return mesh;
   });
   function redraw(index) {
-    walls[index].geometry.dispose();walls[index].geometry=wallGeometry(index,levels[index],index===selected);
+    walls[index].geometry.dispose();walls[index].geometry=wallGeometry(index,levels[index],index===selected,coast);
   }
   function setLevel(index,level) {
     if(levels[index]===level) return;
@@ -435,5 +541,31 @@ export function createCityLandscape() {
     if(previous>=0) redraw(previous);
     if(selected>=0) redraw(selected);
   }
-  return {group,getLevel: index => levels[index],setLevel,setSelected};
+  function groundHeight(x,z) {
+    return coastalGround(Math.atan2(x,z),Math.hypot(x,z),coast);
+  }
+  function setExpansion(count) {
+    if(count===expansions) return;
+    coast=cityCoast(count);expansions=count;
+    foreshore.geometry.dispose();foreshore.geometry=foreshoreGeometry(coast);
+    walls.forEach((_,i)=>redraw(i));quays.forEach(q=>q.move());
+  }
+  const homes=new THREE.Group();homes.name='新建住宅';group.add(homes);
+  let housing=0;
+  function setHousing(count) {
+    if(count===housing) return;
+    const plots=housingPlots(expansions), batch=details(homes,finishes);
+    for(const mesh of homes.children) mesh.dispose();
+    homes.clear();
+    for(let i=0;i<count;i++) {
+      const plot=plots[i];
+      const floor=foundation(batch,plot,8.1,6.55,groundHeight);
+      buildHousing(localBuilder(batch,plot.x,floor,plot.z,plot.heading),i);
+    }
+    batch.finish();housing=count;
+  }
+  return {group,wallInnerCrest,coastSegments:slices,getLevel:index=>levels[index],setLevel,setSelected,setExpansion,setHousing,groundHeight,
+    coastPoint:angle=>coast.point(angle),get outerRadius(){return coast.outerRadius;},
+    roadPoint,airportPoint:()=>({...airfield}),
+    dockPoint:()=>({x:port.model.position.x,y:0,z:port.model.position.z,heading:PORT_ANGLE})};
 }

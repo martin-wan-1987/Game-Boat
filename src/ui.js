@@ -85,6 +85,7 @@ export class Screens {
     $('toMode').addEventListener('click', () => this.show('mode'));
     $('openSeaMode').addEventListener('click',()=>this.setModeStage('open'));
     $('cityMode').addEventListener('click',()=>this.h.onStart('city'));
+    $('cityWorkTab').addEventListener('click',()=>this.showCityDevelopment($('cityDevelopmentPage').hidden));
     $('cityHud').addEventListener('click',event=>{
       const control=event.target.closest('[data-city-action]');
       if(control && !control.disabled)this.h.onCityAction(control.dataset.cityAction);
@@ -143,7 +144,16 @@ export class Screens {
     $('backLobby').textContent=stage==='categories'?'返回机库':'返回模式';
   }
   showCity(visible) {
+    if(visible)this.showCityDevelopment(false);
     $('cityHud').hidden=!visible;
+  }
+
+  showCityDevelopment(visible) {
+    $('cityDevelopmentPage').hidden=!visible;
+    $('cityWallPage').hidden=visible;
+    const toggle=$('cityWorkTab');
+    toggle.textContent=visible?'海堤工程':'城市建设';
+    toggle.setAttribute('aria-expanded',String(visible));
   }
 
   updateCity(status, paused) {
@@ -151,16 +161,29 @@ export class Screens {
       const node=$(id);
       if(node.textContent!==value)node.textContent=value;
     };
+    const eta=(seconds,arrival)=>seconds>0?` ${Math.ceil(seconds)} 秒${arrival}`:'卸货中';
+    label('cityPopulation',`居民 ${status.population} 人`);
     label('cityForecast',paused?'守城已暂停':`第 ${status.waveCount+1} 波 · ${Math.ceil(status.secondsToImpact)} 秒抵岸`);
-    label('cityBearing',`${status.direction}侧来浪 ${status.incomingHeight.toFixed(1)} m · 预计冲击 ${status.targetSector+1} 号堤`);
+    label('cityBearing',`${status.direction}侧 ${status.incomingHeight.toFixed(1)} 米 → ${status.targetSector+1} 号堤`);
     label('cityOutcome',status.lastOutcome);
-    label('cityStatus',`${status.selectedSector+1} 号堤 · 堤高 ${status.wallHeight.toFixed(1)} m`);
-    label('cityStock',`加固 ${status.level}/${status.maxLevel} 级 · 剩余物资 ${status.supplies}`);
+    label('cityStatus',`${status.selectedSector+1} 号堤 · 高 ${status.wallHeight.toFixed(1)} 米 · ${status.level}/${status.maxLevel} 级`);
+    label('cityStock',`工程物资 ${status.engineering} · 运营物资 ${status.civic}`);
+    label('citySupply',`货船${eta(status.seaETA,'返港')} · 航班${eta(status.airETA,'着陆')}`);
+    label('cityDevelopment',`新建住宅 ${status.housing}/${status.maxHousing} 栋 · 已填海 ${status.expansions} 块`);
+    label('cityLandGate',`满级海堤 ${status.fullWalls}/${status.sectorCount} · 升满可扩初始面积的 ${status.expansionPercent}%`);
+    const project=status.construction;
+    label('cityConstruction',project?`${project.kind==='house'?'住宅':'人工岛'}施工 · ${Math.ceil(project.remaining)} 秒完工`:'');
+    label('cityHouseName',`建住宅 · ${status.houseSeconds} 秒`);
+    label('cityExpandName',`填海扩建 · ${status.expandSeconds} 秒`);
+    label('cityHouseCost',`${status.houseCost} 运营`);
+    label('cityExpandCost',`${status.expandEngineering} 工程 + ${status.expandCivic} 运营`);
     label('cityPause',paused?'继续':'暂停');
     $('cityPause').setAttribute('aria-pressed',String(paused));
     $('cityPrev').disabled=$('cityNext').disabled=paused;
-    $('cityReinforce').disabled=paused || status.level>=status.maxLevel || status.supplies<1;
-    label('cityReinforce',status.level>=status.maxLevel?'已满级':status.supplies<1?'等待物资':'加固 · 1 物资');
+    $('cityReinforce').disabled=paused || !status.canReinforce;
+    $('cityHouse').disabled=paused || !status.canBuild;
+    $('cityExpand').disabled=paused || !status.canExpand;
+    label('cityReinforce',status.level>=status.maxLevel?'已满级':`加固 · ${status.reinforceCost} 工程`);
   }
 
   setNight(on,mode){

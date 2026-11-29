@@ -52,27 +52,44 @@
   #enterBtn.on{opacity:1;pointer-events:auto}
 
   #cityHud{position:fixed;z-index:20;display:flex;flex-direction:column;justify-content:space-between;
-    padding:clamp(8px,1.4vw,24px);gap:8px;pointer-events:none;container-type:inline-size}
-  .city-bar{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
-  .city-panel{color:#f3f3eb;background:rgba(8,24,30,.93);border:1px solid rgba(176,210,207,.45);
-    border-left:3px solid #eec471;padding:12px 16px;font-variant-numeric:tabular-nums;max-width:100%}
-  .city-panel h2{color:#eec471;font-size:12px;letter-spacing:.16em;font-weight:600;margin-bottom:6px}
+    padding:clamp(8px,1.4vw,24px);gap:8px;pointer-events:none;container-type:size}
+  .city-bar,.city-actions,.city-heading{display:flex;gap:8px;align-items:flex-start}
+  .city-bar,.city-heading{justify-content:space-between}
+  .city-panel{color:#f3f3eb;background:rgba(8,24,30,.94);border:1px solid #577177;
+    border-left:3px solid #eec471;padding:10px 14px;font-variant-numeric:tabular-nums;max-width:100%}
+  .city-heading{align-items:baseline;gap:14px;flex-wrap:wrap}
+  .city-heading h2{color:#eec471;font-size:13px;letter-spacing:.13em;font-weight:600}
+  #cityPopulation{color:#c9e5df;font-weight:600}
   .city-panel strong{display:block;font-size:17px;line-height:1.4;font-weight:600}
-  .city-panel p{font-size:13px;line-height:1.6;color:#dae9e8;overflow-wrap:anywhere}
-  .city-actions{display:flex;gap:8px;flex-wrap:wrap}
-  #cityHud button{pointer-events:auto;background:#132d36;border:1px solid #789598;color:#f4f4e9;
-    font:500 14px var(--sans);padding:8px 12px}
+  .city-panel p{font-size:13px;line-height:1.5;color:#dae9e8;overflow-wrap:anywhere}
+  #cityOutcome:not(:empty){color:#f6dcb6;border-top:1px solid #4c666b;margin-top:4px;padding-top:3px}
+  #cityHud button{pointer-events:auto;background:#19343c;border:1px solid #769297;color:#f4f4e9;
+    font:600 14px/1.25 var(--sans);padding:7px 12px}
   #cityHud button:hover{border-color:#edc67b}
-  #cityHud button:disabled{opacity:.75;color:#abbdbd;border-color:#55676a;cursor:default}
-  #cityEngineer{align-self:flex-start;pointer-events:none}
-  #cityEngineer .city-actions{margin-top:8px}
-  #cityHud #cityReinforce{background:#efd094;color:#15252b;border-color:#f5dfb4}
-  @container (max-width:420px){
-    .city-bar{flex-wrap:wrap}
-    .city-panel{padding:7px 10px}
-    .city-panel h2{margin-bottom:2px}
+  #cityHud button:disabled{background:#182e33;border-color:#536d72;color:#b1bfbe;cursor:default}
+  #cityHud button small{display:block;margin-top:2px;font-size:12px;font-weight:400}
+  #cityEngineer{align-self:flex-start;max-width:min(100%,480px)}
+  .city-work-head{display:flex;gap:8px;align-items:center;justify-content:space-between}
+  #cityWorkTab{flex:none}
+  .city-work-head+div{margin-top:6px}
+  #cityHud .city-primary:enabled{background:#efd094;color:#15252b;border-color:#f5dfb4}
+  #cityEngineer .city-actions{margin-top:6px;align-items:stretch}
+  #cityHouse,#cityExpand{flex:1}
+  #cityConstruction:not(:empty){color:#f6dcb6}
+  @container (max-width:620px){
+    .city-panel{padding:6px 8px}
     .city-panel strong{font-size:15px}
-    #cityHud button{padding:6px 9px}
+    #cityHud button{padding:5px 8px}
+    .city-heading{gap:0 8px}
+    .city-heading h2{font-size:12px}
+    .city-bar .city-actions{flex:none}
+  }
+  @container (min-width:510px) and (max-height:490px){
+    #cityEngineer{display:grid;grid-template-columns:minmax(140px,1fr) minmax(240px,1.5fr);
+      column-gap:16px;width:min(100%,575px);max-width:100%}
+    .city-work-head{grid-area:1 / 1 / span 2 / 2;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:4px}
+    #cityWallPage,#cityDevelopmentPage{grid-area:1 / 2;margin:0}
+    #cityConstruction{grid-area:2 / 2}
   }
 
   /* ---------------- shared buttons ---------------- */
@@ -625,24 +642,38 @@
 <section id="cityHud" aria-label="孤城御潮" hidden>
   <div class="city-bar">
     <div class="city-panel">
-      <h2>孤城御潮</h2>
+      <div class="city-heading"><h2>孤城御潮</h2><p id="cityPopulation"></p></div>
       <strong id="cityForecast"></strong>
       <p id="cityBearing"></p>
       <p id="cityOutcome" role="status"></p>
     </div>
     <div class="city-actions">
       <button id="cityPause" aria-keyshortcuts="P Escape" title="暂停或继续（P / Esc）" type="button" data-city-action="pause">暂停</button>
-      <button id="cityExit" aria-keyshortcuts="Q" title="返回模式（Q）" type="button" data-city-action="exit">返回模式</button>
+      <button id="cityExit" aria-keyshortcuts="Q" title="返回模式（Q）" type="button" data-city-action="exit">返回</button>
     </div>
   </div>
   <div class="city-panel" id="cityEngineer">
-    <strong id="cityStatus"></strong>
-    <p id="cityStock"></p>
-    <div class="city-actions">
-      <button id="cityPrev" aria-keyshortcuts="ArrowLeft" title="上一段（←）" type="button" data-city-action="prev">上一段</button>
-      <button id="cityNext" aria-keyshortcuts="ArrowRight" title="下一段（→）" type="button" data-city-action="next">下一段</button>
-      <button id="cityReinforce" aria-keyshortcuts="Enter Space" title="加固（Enter / 空格）" type="button" data-city-action="reinforce">加固</button>
+    <div class="city-work-head">
+      <div><strong id="cityStock"></strong><p id="citySupply"></p></div>
+      <button id="cityWorkTab" aria-controls="cityDevelopmentPage" aria-expanded="false" type="button">城市建设</button>
     </div>
+    <div id="cityWallPage">
+      <p id="cityStatus"></p>
+      <div class="city-actions">
+        <button id="cityPrev" aria-keyshortcuts="ArrowLeft" title="上一段（←）" type="button" data-city-action="prev">上一段</button>
+        <button id="cityNext" aria-keyshortcuts="ArrowRight" title="下一段（→）" type="button" data-city-action="next">下一段</button>
+        <button id="cityReinforce" class="city-primary" aria-keyshortcuts="Enter Space" title="加固（Enter / 空格）" type="button" data-city-action="reinforce"></button>
+      </div>
+    </div>
+    <div id="cityDevelopmentPage" hidden>
+      <p id="cityDevelopment"></p>
+      <p id="cityLandGate"></p>
+      <div class="city-actions">
+        <button id="cityHouse" class="city-primary" type="button" data-city-action="house"><span id="cityHouseName"></span><small id="cityHouseCost"></small></button>
+        <button id="cityExpand" type="button" data-city-action="expand"><span id="cityExpandName"></span><small id="cityExpandCost"></small></button>
+      </div>
+    </div>
+    <p id="cityConstruction" role="status"></p>
   </div>
 </section>
 
@@ -692,7 +723,7 @@
       <div class="card" id="cityMode">
         <div class="ico">◈</div>
         <h3>孤城御潮</h3>
-        <p>世界被海水淹没，守住唯一幸存的高地城市。建造堤坝，抵御超高海啸。</p>
+        <p>在海平面上涨后的高地城市指挥救援，接收海空补给，加固堤坝、建设住宅和人工岛。</p>
         <div class="stat">加固来浪方向的堤段。每 10–20 秒一波海啸。</div>
       </div>
       <div class='card' data-mode='combat'>

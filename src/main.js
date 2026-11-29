@@ -431,6 +431,7 @@ class Game {
     }else if(!this.paused){
       if(action==='prev'||action==='next')this.city.select(action==='prev'?-1:1);
       if(action==='reinforce')this.city.reinforce();
+      if(action==='house'||action==='expand')this.city.build(action);
     }
     this.screens.updateCity(this.city.status,this.paused);
   }
