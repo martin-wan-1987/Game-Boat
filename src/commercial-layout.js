@@ -1,4 +1,5 @@
 import {completeVessel} from './new-vessel-layout.js';
+import {paintIrinaHull} from './msc-irina-paint.js';
 const hull=[[0,.30,.30,3,2,0],[.035,.40,.56,3,2.1,0],[.12,.49,.96,3.1,2.4,0],[.36,.5,1,3.2,2.5,0],[.7,.49,1,3.2,2.4,.005],
   [.84,.40,.98,3,2.2,.04],[.94,.20,.87,2.6,2,.09],[1,.006,.54,2,1.6,.04]];
 const house=(x,z,y0,y1,l0,w0,l1=l0,w1=w0,corner=1)=>({x,z,y0,y1,l0,w0,l1,w1,corner});
@@ -12,12 +13,12 @@ function commercial({length,beamWater,draft,mass,deckY,...configuration}){
     propulsion:{shafts:[{position:[-length*.475,-draft*.69,0],radius:Math.min(4.8,beamWater*.076),blades:5,hand:1,rpm:90}],
       rudders:[{position:[-length*.495,-draft*.65,0],length:7.5,height:draft*.72}]},...configuration};
 }
-function containerShip(config){
+function containerShip({paintHullMarkings,...config}){
   const deckY=config.deckY,bridgeX=config.bridgeX,width=config.beamWater*.76;
   const levels=Array.from({length:9},(_,i)=>house(bridgeX,0,deckY+i*2.8,deckY+(i+1)*2.8,23,width,23,width,1));
   levels.push(house(bridgeX+3,0,deckY+25.2,deckY+29.2,31,config.beamWater*.94,29,config.beamWater*.90,2));
   const S=completeVessel(commercial({...config,houses:levels,
-    appearance:{hull:config.hullColour,antifoul:'#8a3c30',deck:config.deckColour,paint:config.houseColour,rust:.045},
+    appearance:{hull:config.hullColour,antifoul:'#8a3c30',deck:config.deckColour,paint:config.houseColour,rust:.045,paintHullMarkings},
     bridgeEye:[bridgeX+18,deckY+28.1,0],deckEye:[config.length*.41,deckY+2.2,-config.beamWater*.25],walkStart:[config.length*.41,0],
     superstructure:{x:bridgeX,z:0,length:31,width:config.beamWater*.94,centreY:deckY+16,topY:deckY+41},
     cargo:{bays:29,columns:Math.floor((config.beamWater-4.6)/2.55),tiers:8,startX:-config.length*.455,pitchX:12.68,pitchZ:2.55,
@@ -51,7 +52,7 @@ function containerShip(config){
 }
 export const CONTAINER_SHIPS=[
   {id:'msc-irina',name:'MSC Irina',displayName:'地中海伊琳娜号',designation:'MSC IRINA · 24,346 TEU',number:'MSC IRINA',
-    length:399.9,beamWater:61.3,draft:17,deckY:15.7,mass:240000000,bridgeX:64,brand:'MSC',hullColour:'#17292e',deckColour:'#8a3930',houseColour:0xd8c491},
+    length:399.9,beamWater:61.3,draft:17,deckY:15.7,mass:240000000,bridgeX:64,brand:'MSC',hullColour:'#17292e',deckColour:'#8a3930',houseColour:0xd8c491,paintHullMarkings:paintIrinaHull},
   {id:'ever-fortune',name:'Ever Fortune',displayName:'长福号',designation:'EVER FORTUNE · 23,992 TEU',number:'EVER FORTUNE',
     length:399.9,beamWater:61.5,draft:16.5,deckY:16.2,mass:235000000,bridgeX:60,brand:'EVERGREEN',hullColour:'#17643f',deckColour:'#456348',houseColour:0xd9dfd5},
   {id:'oocl-hong-kong',name:'OOCL Hong Kong',displayName:'东方香港号',designation:'OOCL HONG KONG · 21,413 TEU',number:'OOCL HONG KONG',

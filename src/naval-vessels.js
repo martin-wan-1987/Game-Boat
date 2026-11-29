@@ -18,6 +18,9 @@ function paintTexture(rust=0){return tex(512,512,(g,w,h)=>{
   g.strokeStyle='rgba(30,40,45,.13)';g.lineWidth=1;for(let x=0;x<w;x+=128)g.strokeRect(x,0,128,512);
   for(let i=0;i<32;i++){g.fillStyle=`rgba(122,65,36,${rust*.6})`;g.fillRect((i*.6180339%1)*w,(i*.4142135%1)*h,1+i%3,7+i%38);}
 });}
+function paintHullNumber(g,S,side,w,py){
+  g.save();g.translate(w*.927,py(S.hullTopY*.54));if(side<0)g.scale(-1,1);g.font=`${S.length<30?'bold ':''}${S.length<30?50:95}px Arial`;g.textAlign='center';g.lineWidth=3;g.strokeStyle='#3d464a';g.strokeText(S.number,0,0);g.fillStyle='#e0e0d9';g.fillText(S.number,0,0);g.restore();
+}
 function hullTexture(S,side){return tex(4096,512,(g,w,h)=>{
   const py=y=>(1-(y+S.draft+1)/(S.hullTopY+S.draft+2))*h;
   // On a patterned hull the shader supplies the base coat. Paint and
@@ -31,7 +34,8 @@ function hullTexture(S,side){return tex(4096,512,(g,w,h)=>{
     const x=(i*.6180339%1)*w,top=py(.45+(i%7)*.53),len=8+i%51;
     const gradient=g.createLinearGradient(0,top,0,top+len);gradient.addColorStop(0,`rgba(122,67,39,${S.appearance.rust*2})`);gradient.addColorStop(1,'rgba(122,67,39,0)');g.fillStyle=gradient;g.fillRect(x,top,1+i%4,len);
   }
-  g.save();g.translate(w*.927,py(S.hullTopY*.54));if(side<0)g.scale(-1,1);g.font=`${S.length<30?'bold ':''}${S.length<30?50:95}px Arial`;g.textAlign='center';g.lineWidth=3;g.strokeStyle='#3d464a';g.strokeText(S.number,0,0);g.fillStyle='#e0e0d9';g.fillText(S.number,0,0);g.restore();
+  const mark=S.appearance.paintHullMarkings??paintHullNumber;
+  mark(g,S,side,w,py);
 });}
 // Metres in the deck atlas, measured from the centre of the painted circle.
 function numberedHelipad(g,S){
