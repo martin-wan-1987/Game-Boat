@@ -66,6 +66,25 @@ function shotsFor(variant,i){
   return shots;
 }
 
+async function inspectScenePixels(page,png){
+  const base64=(await readFile(png)).toString('base64');
+  return page.evaluate(async data=>{
+    const shot=new Image();shot.src='data:image/png;base64,'+data;await shot.decode();
+    const ctx=new OffscreenCanvas(shot.width,shot.height).getContext('2d');
+    ctx.drawImage(shot,0,0);
+    const rgba=ctx.getImageData(0,0,shot.width,shot.height).data;
+    const mask=[...document.querySelectorAll('#cityHud .city-panel,#cityHud button')].map(el=>el.getBoundingClientRect());
+    const safe=__viewport.rect,colors=new Set();
+    let samples=0;
+    for(let y=safe.top+12;y<safe.bottom-12;y+=12)for(let x=safe.left+12;x<safe.right-12;x+=12){
+      if(mask.some(r=>x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom))continue;
+      const pixel=4*(Math.floor(y*shot.height/innerHeight)*shot.width+Math.floor(x*shot.width/innerWidth));
+      colors.add((rgba[pixel]<<16)|(rgba[pixel+1]<<8)|rgba[pixel+2]);samples++;
+    }
+    return {samples,colors:colors.size,contextLost:__game.renderer.getContext().isContextLost()};
+  },base64);
+}
+
 export async function auditCityMobile(task,{pageLabel='p1',candidateRoot,url,output}){
   if(!path.isAbsolute(candidateRoot)||!path.isAbsolute(output))throw Error('Supply absolute frozen candidate and evidence directories');
   const before=await identifyCandidate(candidateRoot,url);
@@ -80,13 +99,13 @@ export async function auditCityMobile(task,{pageLabel='p1',candidateRoot,url,out
   if(!fleet.ships.length||JSON.stringify([...fleet.ships].sort())!==JSON.stringify([...fleet.registered].sort()))throw Error('The hangar and running fleet disagree');
   const touch=await testCityOperations(page,mobileVariants,applySurface);
   await writeFile(path.join(output,'touch.json'),pretty(touch));
-  // Captures explicitly render the simulation instant below. The independent
-  // touch phase above kept the full foreground game loop and input mapping.
-  await page.evaluate(()=>{__game.running=false;__game.loop=()=>{};});
+  // Freeze simulation time while preserving the renderer's normal foreground
+  // loop. A pending resize may replace the drawing buffer before composition.
+  await page.evaluate(()=>{__game.running=false;});
   const shared=sharedCases(fleet.ships);
   const cases=[...shared,...cityStates.map(state=>({ship:'city',state}))];
   const requested=mobileVariants.map(shotsFor);
-  const shots=[],failures=[];
+  const shots=[],failures=[],sceneFrames={};
   const jsonl=path.join(output,'geometry.jsonl');await writeFile(jsonl,'');
   let count=0;
   function record(variant,c){
@@ -96,7 +115,13 @@ export async function auditCityMobile(task,{pageLabel='p1',candidateRoot,url,out
   }
   async function capture(i,entry){
     const name=mobileVariants[i].name+'-'+entry.ship+'-'+entry.state;
+    await page.waitForFunction(()=>{
+      const r=__game.renderer,c=r.domElement,k=r.getPixelRatio();
+      return c.width===Math.floor(innerWidth*k)&&c.height===Math.floor(innerHeight*k);
+    });
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     await captureCase(page,output+'/',name,shots);
+    if(entry.ship==='city')sceneFrames[name]=await inspectScenePixels(page,path.join(output,name+'.png'));
   }
   async function progress(phase,finished,total){
     await writeFile(path.join(output,'progress.json'),pretty({phase,finished,total,geometryCases:count,failures:failures.length,captured:shots.length}));
@@ -136,12 +161,13 @@ export async function auditCityMobile(task,{pageLabel='p1',candidateRoot,url,out
   const after=await identifyCandidate(candidateRoot,url);
   const unchanged=JSON.stringify(before)===JSON.stringify(after);
   const screenshotHashes=Object.fromEntries(await Promise.all(shots.map(async name=>[name,digest(await readFile(path.join(output,name)))])));
-  const errorsTotal=failures.length+exceptions.length+errors.length;
+  const blankFrames=Object.entries(sceneFrames).filter(([,frame])=>frame.colors<2||frame.contextLost).map(([name])=>name);
+  const errorsTotal=failures.length+exceptions.length+errors.length+blankFrames.length;
   const automated=unchanged&&touch.passed&&touch.checks.length>0&&!errorsTotal&&expectedShots.length===shots.length&&expectedShots.every(n=>Object.hasOwn(screenshotHashes,n));
   const report={
     phase:'awaiting-visual-review',status:automated?'incomplete':'failed',automated,unchanged,generatedAt:new Date().toISOString(),
     provenance,before,after,coverage:{vessels:fleet.ships,viewports:mobileVariants.length,geometryCases:count,casesPerViewport:cases.length,cityStates,sharedCases:cases.filter(c=>c.ship!=='city'),touchChecks:touch.checks.length},
-    failures,exceptions,errors,touchFailures:touch.checks.filter(c=>!c.pass),shots:screenshotHashes,
+    failures,exceptions,errors,sceneFrames,blankFrames,touchFailures:touch.checks.filter(c=>!c.pass),shots:screenshotHashes,
     limitations:['Chromium mobile emulation and three labelled synthetic obstructions. Physical iOS and Android runtime/system insets are unverified.'],
   };
   await writeFile(path.join(output,'audit.json'),pretty(report));

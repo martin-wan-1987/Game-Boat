@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 import {cityCoast, CITY_SCALE, SECTOR_COUNT, STEPS_PER_SECTOR, oldRadius as radius} from './city-coast.js';
-import {housingPlots, accessAngle, QUAY_ANGLES, PORT_ANGLE, RESPONSE_BAY, HOUSING_RADIUS} from './city-parcels.js';
+import {housingPlots, accessAngle, QUAY_ANGLES, PORT_ANGLE, TRAFFIC_ROAD, RESPONSE_BAY, roadPlan, responseLanes, streetClearance, frontageFits, HOUSING_RADIUS} from './city-parcels.js';
 import {buildAirport, buildHousing, buildPort} from './city-facilities.js';
 
 export {SECTOR_COUNT};
@@ -11,7 +11,6 @@ const TAU = Math.PI * 2;
 const sectorArc = TAU / SECTOR_COUNT;
 const slices = STEPS_PER_SECTOR * SECTOR_COUNT;
 const baseCoast = cityCoast();
-const trafficRoad = .905;
 
 function radial(angle, r) {
   return {x: Math.sin(angle) * r, z: Math.cos(angle) * r};
@@ -88,22 +87,33 @@ function roads(faces) {
       point(right,(i+1)/count),point(left,(i+1)/count),color);
   }
   const ringPoint = (r,t) => polar(TAU*t,r,.32);
-  for (const r of [.145,.37,.585,.793,trafficRoad]) {
+  for (const r of [.145,.37,.585,.793,TRAFFIC_ROAD]) {
     roadStrip(r-.014,r+.014,ringPoint,0xd9c7a1,slices);
     roadStrip(r-.009,r+.009,(fraction,t)=>polar(TAU*t,fraction,.38),0x666d69,slices);
   }
-  // Three emergency vehicles share a pull-off on the uphill side of each ring sector.
-  for(let sector=0;sector<SECTOR_COUNT;sector++) {
-    const center=(sector+.5)*sectorArc+RESPONSE_BAY.angleFromSectorCenter;
-    const angle=t=>center+(t*2-1)*RESPONSE_BAY.berthAngleSpacing*1.45;
-    const bayPoint=(lane,t)=>{
-      const {x,y,z}=roadPoint(angle(t),lane);
-      return [x/CITY_SCALE,y/CITY_SCALE+.055,z/CITY_SCALE];
+  // The reserved service pavement spans the whole crew route, including both stops.
+  for (const lane of responseLanes) {
+    function edge(angle,offset,lift) {
+      const {x,y,z}=roadPoint(angle,offset);
+      return [x/CITY_SCALE,(y+lift)/CITY_SCALE,z/CITY_SCALE];
+    }
+    const seaward=RESPONSE_BAY.offset-RESPONSE_BAY.halfWidth, curb=RESPONSE_BAY.curb;
+    const foot=(a,offset)=>{
+      const {x,z}=roadPlan(a,offset);
+      return [x/CITY_SCALE,streetGround(x,z)/CITY_SCALE-.18,z/CITY_SCALE];
     };
-    roadStrip(RESPONSE_BAY.offset+1.5,1.75,bayPoint,0xa49c87,8);
-    roadStrip(RESPONSE_BAY.offset+1.27,1.75,(n,t)=>{
-      const [x,y,z]=bayPoint(n,t);return [x,y+.025,z];
-    },0x73756b,8);
+    for (let i=1;i<lane.length;i++) {
+      const a=lane[i-1].angle,b=lane[i].angle;
+      for (const [left,right,color,lift] of [[seaward,curb,0xb1a390,0],[seaward+.17,curb-.16,0x77796d,.028]]) {
+        faces.quad(edge(a,right,lift),edge(a,left,lift),edge(b,left,lift),edge(b,right,lift),color);
+      }
+      // The flat apron is retained on the downhill side of the ring road.
+      faces.quad(foot(a,seaward),foot(b,seaward),edge(b,seaward,0),edge(a,seaward,0),0x928c79);
+    }
+    for (const cut of [lane[0],lane.at(-1)]) {
+      const a=cut.angle, section=[foot(a,seaward),edge(a,seaward,0),edge(a,curb,0),foot(a,curb)];
+      faces.quad(...(cut===lane[0]? section.reverse() : section),0x928c79);
+    }
   }
   // Radial climbing roads wind sideways through the terrace cuts.
   for (let index=0;index<SECTOR_COUNT;index++) {
@@ -275,7 +285,7 @@ function settlement(detail,faces,random,clearPlot) {
   function plant(a,r,conifer) {
     const [x,y,z]=polar(a,r), h=3.6+random()*4.9, w=h*(.49+.24*random()), yaw=random()*TAU;
     // Consume the same seed stream when a construction plot requires a clearing.
-    const add=clearPlot(x*CITY_SCALE,z*CITY_SCALE,w*CITY_SCALE*.65) ? () => {} : detail.add;
+    const add=clearPlot(x*CITY_SCALE,z*CITY_SCALE,w*CITY_SCALE*(conifer?.5:.74)) ? () => {} : detail.add;
     add('oct',x,y+h*.19,z,.46,h*.52,.46,yaw,0x74664f);
     if(conifer) {
       add('fir',x,y+h*.49,z,w,h*.65,w,yaw,pick(foliage));
@@ -291,10 +301,25 @@ function settlement(detail,faces,random,clearPlot) {
     }
   }
   function building(a,r,w,d,h,form) {
-    const [x,y,z]=polar(a,r), yaw=a+(random()-.5)*.23,place=localBuilder(detail,x,y,z,yaw);
+    const [x,y,z]=polar(a,r), yaw=a+(random()-.5)*.23, place=localBuilder(detail,x,y,z,yaw);
     const tile=pick(tiles), tenement=form==='tenement', roofH=tenement?1.6:2.1;
-    // An inset masonry plinth follows the terrace underneath the uphill facade.
-    place('box',0,-.60,0,w+.32,2.0,d+.32,0x9f9481);
+    const footingDepth=d+.32, footingWidth=w+.32;
+    const fits=depth=>{
+      // The uphill side of the plinth remains fixed while its street-facing edge recedes.
+      const offset=(depth-footingDepth)/2;
+      return frontageFits((x+offset*Math.sin(yaw))*CITY_SCALE,(z+offset*Math.cos(yaw))*CITY_SCALE,
+        yaw,footingWidth*CITY_SCALE/2,depth*CITY_SCALE/2);
+    };
+    let depth=footingDepth;
+    if(!fits(depth)) {
+      let low=0,high=depth;
+      while((high-low)*CITY_SCALE>.01) {
+        const mid=(high+low)/2;
+        if(fits(mid)) low=mid; else high=mid;
+      }
+      depth=low;
+    }
+    place('box',0,-.60,(depth-footingDepth)/2,footingWidth,2.0,depth,0x9f9481);
     place(tenement?'tenement':'house',0,h/2+.33,0,w,h,d,pick(plaster));
     place('box',0,h+.32,0,w+.66,.35,d+.65,0xb1a187);
     if(tenement && random()<.27) {
@@ -466,12 +491,14 @@ function cityPoint(angle,fraction,up=0) {
   return {x:x*CITY_SCALE,y:y*CITY_SCALE,z:z*CITY_SCALE,heading:angle};
 }
 
+function streetGround(x,z) {
+  const a=Math.atan2(x,z);
+  return CITY_SCALE*ground(a,Math.hypot(x,z)/(CITY_SCALE*radius(a)));
+}
 function roadPoint(angle,lane=0) {
-  const p=cityPoint(angle,trafficRoad,.39);
-  if(lane===0) return p;
-  const next=cityPoint(angle+.001,trafficRoad), dx=next.x-p.x, dz=next.z-p.z, run=Math.hypot(dx,dz);
-  const x=p.x+lane*dz/run, z=p.z-lane*dx/run, a=Math.atan2(x,z);
-  return {x,z,y:CITY_SCALE*(.39+ground(a,Math.hypot(x,z)/(CITY_SCALE*radius(a)))),heading:Math.atan2(dx,dz)};
+  const p=roadPlan(angle,lane);
+  const grade=lane<RESPONSE_BAY.curb ? roadPlan(angle,RESPONSE_BAY.curb) : p;
+  return {...p,y:streetGround(grade.x,grade.z)+.39*CITY_SCALE};
 }
 
 // Foundations tie a level floor to every corner of its sloping site.
@@ -492,7 +519,7 @@ export function createCityLandscape() {
   const finishes=cityFinishes(), random=randomStream(), terrain=new Faces(), detail=details(oldTown,finishes);
   const airfield=cityPoint(3.5*sectorArc+.249,.495,1.35);
   const basePlots=housingPlots(0);
-  const clearPlot=(x,z,margin)=>Math.hypot(x-airfield.x,z-airfield.z)<16.5+margin ||
+  const clearPlot=(x,z,margin)=>streetClearance(x,z)<margin || Math.hypot(x-airfield.x,z-airfield.z)<16.5+margin ||
     basePlots.some(p=>Math.hypot(x-p.x,z-p.z)<HOUSING_RADIUS+margin);
   buildGround(terrain,random);roads(terrain);settlement(detail,terrain,random,clearPlot);beacon(detail);detail.finish();
   const surface=new THREE.MeshLambertMaterial({vertexColors:true});

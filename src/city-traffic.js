@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {SECTOR_COUNT} from './city-coast.js';
-import {RESPONSE_BAY} from './city-parcels.js';
+import {RESPONSE_BAY, TRAFFIC_LANE, responseAngle} from './city-parcels.js';
 
 const TAU = Math.PI * 2;
 const trafficOrder = ['sedan','van','sedan','sedan','van','sedan','sedan','van'];
@@ -259,7 +259,7 @@ export class CityTraffic {
         const direction = i%2===0 ? 1 : -1;
         const slot = slots[Math.floor(i/2)];
         const angle = (slot+.3*direction)*TAU/trafficOrder.length + direction*time*.048;
-        mesh.setMatrixAt(i, roadPose(land, angle, direction*1.04, direction===1 ? 0 : Math.PI));
+        mesh.setMatrixAt(i, roadPose(land, angle, direction*TRAFFIC_LANE, direction===1 ? 0 : Math.PI));
       }
       mesh.instanceMatrix.needsUpdate = true;
     }
@@ -272,12 +272,10 @@ export class CityTraffic {
         const onCall = rescue && sector===rescue.sector && elapsed>0 && elapsed<1;
         const u = onCall ? clamp((elapsed-kind*.025)/(1-kind*.025),0,1) : 0;
         const progress = smoothstep(u,0,.37)-smoothstep(u,.75,1);
-        const returnTurn = smoothstep(u,.58,.74)-smoothstep(u,.96,1);
-        const destination = (sector+.5)*TAU/SECTOR_COUNT + (kind-1)*RESPONSE_BAY.berthAngleSpacing;
-        const angle = destination + RESPONSE_BAY.angleFromSectorCenter*(1-progress);
-        const movement = Math.sin(Math.PI*progress);
-        const lane = THREE.MathUtils.lerp(RESPONSE_BAY.offset, (returnTurn*2-1)*1.04, movement);
-        batch.setMatrixAt(sector, roadPose(land,angle,lane, Math.PI*(1-returnTurn)));
+        // The crews park nose-out along their service lane. They reverse along
+        // the same short apron on return, clear of the two through lanes.
+        const angle = responseAngle(sector,kind-1,progress);
+        batch.setMatrixAt(sector, roadPose(land,angle,RESPONSE_BAY.offset,Math.PI));
         if (onCall) {
           beacon.visible = Math.floor((time+kind*.12)*5)%2===0;
           beacon.position.copy(frame.position);
