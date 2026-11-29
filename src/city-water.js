@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {CityWaveField, runoffHead, inlandLimit, shoaling, seaSurge} from './city-wave.js';
 import {STORM_HEIGHT_LIMIT, filteredStormAt, stormGLSL, stormShelter} from './city-storm.js';
+import {citySkyGLSL, createCitySkyUniforms} from './city-sky.js';
+import {waterOptics, waterShadowVertex} from './water-optics.js';
 
 const TAU = 2 * Math.PI;
 
@@ -62,6 +64,7 @@ function uploadRow(attribute,row,length) {
 }
 
 const surfaceVertex = /* glsl */`
+  ${waterShadowVertex}
   uniform float clockTime;
   attribute vec3 coastal;
   #ifdef INLAND
@@ -73,7 +76,7 @@ const surfaceVertex = /* glsl */`
     ${stormGLSL}
   #endif
   varying vec3 seaPosition;
-  varying float crest,shoreDistance,waterDepth;
+  varying float crest,shoreDistance,waterDepth,columnDepth;
   void main() {
     shoreDistance=coastal.x;
     seaPosition=position;
@@ -91,16 +94,18 @@ const surfaceVertex = /* glsl */`
       seaField=vec4(radial*surface.y+along*surface.z,coastal.y,freeWind);
       crest=min(surface.x*.15,max(0.,waterDepth)*.9);
     #endif
+    columnDepth=seaPosition.y-coastal.z;
+    projectWaterShadow((modelMatrix*vec4(seaPosition,1.)).xyz);
     gl_Position = projectionMatrix*modelViewMatrix*vec4(seaPosition,1.);
   }
 `;
 
 const surfaceFragment = /* glsl */`
-  uniform float clockTime;
-  uniform vec3 sunDirection,horizonColor;
+  ${citySkyGLSL}
+  ${waterOptics}
   uniform sampler2D rippleMap,foamMap;
   varying vec3 seaPosition;
-  varying float crest,shoreDistance,waterDepth;
+  varying float crest,shoreDistance,waterDepth,columnDepth;
   #ifndef INLAND
     varying vec4 seaField;
     ${stormGLSL}
@@ -130,24 +135,38 @@ const surfaceFragment = /* glsl */`
     float middle=mix(grain(p*.087-advect*.062),.5,smoothstep(2.,8.,footprint));
     vec2 warp=vec2(broad,middle)*4.;
     vec2 uv=(p+warp*.55-advect)*.008;
-    vec2 rough=texture2D(rippleMap,uv).rg*2.-1.;
-    vec2 fine=texture2D(rippleMap,mat2(.83,-.56,.56,.83)*uv*3.1+advect*.004).rg*2.-1.;
-    vec2 slope=baseSlope+rough*.46*(1.-smoothstep(1.,8.,footprint))+fine*.27*(1.-smoothstep(.15,2.2,footprint));
+    mat2 crossWind=mat2(.83,-.56,.56,.83);
+    vec3 rough=texture2D(rippleMap,uv).rgb;
+    vec3 fine=texture2D(rippleMap,crossWind*uv*3.1+advect*.004).rgb;
+    vec2 resolved=1.-vec2(smoothstep(1.,8.,footprint),smoothstep(.15,2.2,footprint));
+    const vec2 gains=vec2(.46,.27);
+    vec2 slope=baseSlope+(2.*rough.rg-1.)*gains.x*resolved.x
+      +((2.*fine.rg-1.)*crossWind)*gains.y*resolved.y;
     vec3 normal=normalize(vec3(-slope.x,1.,-slope.y));
-    float fresnel=pow(1.-max(0.,dot(normal,view)),3.);
-    float shoal=1.-smoothstep(0.,76.,shoreDistance);
-    vec3 ocean=mix(vec3(.012,.049,.078),vec3(.020,.103,.109),shoal)*(.85+.26*broad);
-    ocean*=.76+.36*max(dot(normal,sunDirection),0.);
-    ocean=mix(ocean,vec3(.18,.28,.33),fresnel*.68);
-    ocean+=vec3(1.,.81,.59)*pow(max(dot(reflect(-sunDirection,normal),view),0.),65.)*.17;
-    ocean*=mix(.50,1.,smoothstep(1.,9.,abs(shoreDistance)));
+    float variance=dot(gains*gains,vec2(unresolvedSlope(rough,resolved.x),unresolvedSlope(fine,resolved.y)));
+    float alpha2=waterAlphaSquared(normal,variance);
+    float fresnel=waterFresnel(dot(normal,view));
+    float visibleSun=waterSunVisibility(), nl=max(dot(normal,sunDirection),0.);
+
+    // Diffuse seabed return through a vertical water column. Skylight travels
+    // down to the bed; the return path follows the refracted viewing ray.
+    vec3 intoWater=refract(-view,normal,1./waterIndex);
+    float pathLength=columnDepth*(1.+1./max(.001,-intoWater.y));
+    vec3 bedTransmission=exp(-vec3(.32,.12,.08)*pathLength);
+    vec3 body=mix(vec3(.012,.049,.078),vec3(.075,.145,.12),bedTransmission);
+    body*=(.85+.26*broad)*(.76+.36*visibleSun*nl);
+    vec3 reflection=reflect(-view,normal);
+    float skyWeight=fresnel*skyFraction(reflection,alpha2);
+    vec3 ocean=mix(body,citySkyRadiance(reflection),skyWeight);
+    ocean+=sunColor*sunIntensity*visibleSun*waterSunGlint(normal,view,sunDirection,alpha2);
     float drift=grain(p*.074+warp*.41-advect*.24);
     float sheet=texture2D(foamMap,(p+warp-advect)*.021).a;
     float lace=texture2D(foamMap,(p+vec2(middle,broad)*4.+advect)*.078).a;
     float foam=max(windFoam,smoothstep(1.,15.,crest+(drift-.50)*4.))
       *(.07+.57*smoothstep(.34,.66,sheet)+.30*smoothstep(.40,.68,lace));
     float rim=(1.-smoothstep(.6,5.,abs(shoreDistance-3.)))*smoothstep(.40,.72,drift+.12*lace)*.43;
-    ocean=mix(ocean,vec3(.77,.85,.80),clamp(foam+rim,0.,.94));
+    vec3 foamLight=vec3(.77,.85,.80)*(.64+.36*visibleSun*nl);
+    ocean=mix(ocean,foamLight,clamp(foam+rim,0.,.94));
     float haze=smoothstep(1400.,5800.,length(p));
     gl_FragColor=vec4(mix(ocean,horizonColor,haze),smoothstep(.025,1.1,waterDepth));
     #include <tonemapping_fragment>
@@ -156,7 +175,7 @@ const surfaceFragment = /* glsl */`
 `;
 
 function surfaceMaterial(uniforms,inland) {
-  return new THREE.ShaderMaterial({uniforms,transparent:true,depthWrite:true, defines: inland ? {INLAND:1} : {},
+  return new THREE.ShaderMaterial({uniforms,lights:true,transparent:true,depthWrite:true, defines: inland ? {INLAND:1} : {},
     vertexShader:surfaceVertex,fragmentShader:surfaceFragment});
 }
 
@@ -218,12 +237,12 @@ function sprayMaterial(uniforms) {
 }
 
 export class CityWater {
-  constructor({landscape,rippleTex,foamTex,sunDirection,horizonColor}) {
+  constructor({landscape,rippleTex,foamTex,sunDirection,horizonColor,skyUniforms=createCitySkyUniforms({sunDirection,horizonColor})}) {
     this.landscape = landscape;
     this.field = new CityWaveField(landscape);
     this.uniforms = {
-      rippleMap:{value:rippleTex},foamMap:{value:foamTex},sunDirection:{value:sunDirection},
-      horizonColor:{value:horizonColor},clockTime:{value:0},pointScale:{value:1},
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...skyUniforms,
+      rippleMap:{value:rippleTex},foamMap:{value:foamTex},pointScale:{value:1},
     };
     this.group = new THREE.Group();
     const count=landscape.coastSegments*2;
@@ -235,6 +254,7 @@ export class CityWater {
     this.sea=new THREE.Mesh(this.outer.geometry,surfaceMaterial(this.uniforms,false));
     this.sea.name='堤外海面';
     this.flood=new THREE.Mesh(this.inner.geometry,surfaceMaterial(this.uniforms,true));
+    this.sea.receiveShadow=this.flood.receiveShadow=true;
     this.flood.name='堤内漫顶径流';
     this.spray=new THREE.Points(sprayGeometry(this.angles),sprayMaterial(this.uniforms));
     this.spray.name='堤面反溅浪花';

@@ -13,6 +13,13 @@ const smoothDerivative=u=>30*u*u*(1-u)*(1-u);
 const LOBES = [{offset:0,width:1,weight:1},{offset:1.25,width:.45,weight:-.04}];
 const FRONT = -Math.min(...LOBES.map(l=>l.offset-l.width));
 const BACK = Math.max(...LOBES.map(l=>l.offset+l.width));
+// Every compact basis and its transverse envelope lie in [0,1]. Sum the
+// signed lobe weights separately to enclose peaks and troughs of either sign.
+export const packetEnvelope = Object.freeze({
+  front:FRONT, back:BACK,
+  min:LOBES.reduce((sum,l)=>sum+Math.min(0,l.weight),0),
+  max:LOBES.reduce((sum,l)=>sum+Math.max(0,l.weight),0),
+});
 export const rand = (min,max)=>min+Math.random()*(max-min);
 export const omegaOfK = k=>Math.sqrt(G*k);
 export const phaseSpeed = length=>Math.sqrt(G*length/TAU);
@@ -191,17 +198,26 @@ uniform float uTime,uCamDist,uAgit;
 float packetSmooth(float u){return u*u*u*(10.0-15.0*u+6.0*u*u);}
 float packetDerivative(float u){return 30.0*u*u*(1.0-u)*(1.0-u);}
 struct WaveSample {vec3 pos;vec3 nrm;vec3 vel;float jac;};
-WaveSample sampleWaves(vec2 p){
+WaveSample sampleWaves(vec2 p,vec2 cellSpan,out float unresolvedSlopePower){
   vec3 pos=vec3(0.0),vel=vec3(0.0);
+  unresolvedSlopePower=0.;
   float txx=1.0,txz=0.0,txy=0.0,tzx=0.0,tzz=1.0,tzy=0.0;
   for(int i=0;i<MAX_SEA;i++){
     if(i>=uSeaCount)break;
     vec4 A=uSeaA[i],B=uSeaB[i];float amp=A.z*uAgit,QA=A.w*amp;
     float f=B.x*dot(A.xy,p)-B.y*uTime+B.z,S=sin(f),C=cos(f);
     pos.xz+=QA*A.xy*C;pos.y+=amp*S;
-    txx-=QA*B.x*A.x*A.x*S;txz-=QA*B.x*A.x*A.y*S;
-    tzx-=QA*B.x*A.x*A.y*S;tzz-=QA*B.x*A.y*A.y*S;
-    txy+=amp*B.x*A.x*C;tzy+=amp*B.x*A.y*C;
+    // Rectangular-lattice Nyquist limit on each axis. Keep point positions
+    // and velocity exact; the optical normal represents the resolvable band.
+    vec2 phaseSpan=abs(B.x*A.xy)*cellSpan;
+    float cycles=max(phaseSpan.x,phaseSpan.y)/${TAU};
+    float keep=1.-smoothstep(.30,.50,cycles);
+    float slope=amp*B.x;
+    unresolvedSlopePower+=.5*slope*slope*(1.-keep*keep);
+    float compression=keep*QA*B.x*S;
+    txx-=compression*A.x*A.x;txz-=compression*A.x*A.y;
+    tzx-=compression*A.x*A.y;tzz-=compression*A.y*A.y;
+    txy+=keep*slope*A.x*C;tzy+=keep*slope*A.y*C;
     vel.xz+=QA*A.xy*B.y*S;vel.y-=amp*B.y*C;
   }
   for(int i=0;i<uPacketCount;i++){
@@ -230,6 +246,10 @@ WaveSample sampleWaves(vec2 p){
   pos.xz+=p;
   WaveSample o;o.pos=pos;o.vel=vel;o.nrm=normalize(cross(vec3(tzx,tzy,tzz),vec3(txx,txy,txz)));
   o.jac=txx*tzz-txz*tzx;return o;
+}
+WaveSample sampleWaves(vec2 p){
+  float unresolved;
+  return sampleWaves(p,vec2(0.),unresolved);
 }`;}
 export function makeWaveUniforms(THREE){
   const arr=n=>Array.from({length:n},()=>new THREE.Vector4());

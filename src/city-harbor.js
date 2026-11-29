@@ -4,60 +4,28 @@ import {createCityLandscape} from './city-landscape.js';
 import {TERRACE_Y, wallCrown, wallHeight} from './city-mountain.js';
 import {SECTOR_COUNT} from './city-coast.js';
 import {CityWater} from './city-water.js';
+import {createCitySkyUniforms,createCitySun,makeCitySky} from './city-sky.js';
 import {CityOperations} from './city-operations.js';
 import {CityTraffic} from './city-traffic.js';
 import {CityReclamation} from './city-reclamation.js';
 
 const openingYaw=-2.66, openingElevation=.27;
 
-const noiseGLSL = /* glsl */`
-  float hash21(vec2 p){ p=fract(p*vec2(.1031,.11369));p+=dot(p,p.yx+19.19);return fract((p.x+p.y)*p.x); }
-  float grain(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y);}
-`;
-
-function makeSky(uniforms) {
-  return new THREE.Mesh(new THREE.SphereGeometry(3600,32,16),new THREE.ShaderMaterial({
-    side:THREE.BackSide,depthTest:false,depthWrite:false,uniforms,
-    vertexShader: `varying vec3 ray;
-      void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `uniform float clockTime;
-      uniform vec3 sunDirection,horizonColor;
-      varying vec3 ray;
-      ${noiseGLSL}
-      void main(){
-        vec3 dir=normalize(ray);float up=max(.0,dir.y);
-        vec2 p=dir.xz/(up+.11)*1.35+clockTime*vec2(.008,-.003);
-        vec2 curl=vec2(grain(p*.67),grain(p*.67+8.4));
-        p=(p+1.7*curl)*vec2(.8,1.26);
-        float cloud=grain(p)*.56+grain(p*2.1)*.28+grain(p*4.3)*.16;
-        float light=pow(max(dot(sunDirection,dir),0.),4.);
-        vec3 ceiling=mix(vec3(.41,.49,.56)+light*vec3(.27,.21,.13),
-                         vec3(.047,.067,.088),smoothstep(.28,.69,cloud));
-        float distanceVeil=1.-exp(-11.*up);
-        vec3 sky=mix(horizonColor,ceiling,distanceVeil);
-        gl_FragColor=vec4(sky,1.);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`,
-  }));
-}
-
 export class CityHarbor {
   constructor({rippleTex=makeRippleNormalTexture(), foamTex=makeFoamTexture()} = {}) {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x8199a1);
     this.camera = new THREE.PerspectiveCamera(45,1,1,7500);
     this.landscape = createCityLandscape();
-    this.sunDirection = new THREE.Vector3(-5,6,-2).normalize();
-    this.sun = new THREE.DirectionalLight(0xf4e8cf,2.05);
+    this.sun = createCitySun();
+    const skyUniforms=createCitySkyUniforms({light:this.sun});
+    this.sunDirection=skyUniforms.sunDirection.value;
+    this.scene.background=skyUniforms.horizonColor.value;
     this.sun.castShadow = true;
     const shadow = this.sun.shadow;
     shadow.mapSize.set(2048,2048);
     shadow.normalBias=.22; shadow.bias=-.00008; shadow.autoUpdate=false;
-    const horizonColor = new THREE.Vector3(.30,.39,.43);
-    this.water = new CityWater({landscape:this.landscape, rippleTex, foamTex, sunDirection:this.sunDirection, horizonColor});
-    this.sky = makeSky({sunDirection:{value:this.sunDirection}, horizonColor:{value:horizonColor}, clockTime:{value:0}});
-    this.sky.renderOrder = -1;
+    this.water = new CityWater({landscape:this.landscape, rippleTex, foamTex, skyUniforms});
+    this.sky = makeCitySky(skyUniforms);
     this.traffic = new CityTraffic(this.landscape, (x,z) => this.water.surgeAt(x,z));
     this.reclamation = new CityReclamation(this.landscape);
     this.focus = new THREE.Vector3();
@@ -107,7 +75,6 @@ export class CityHarbor {
     this.water.update(this.time);
     this.traffic.update(this.time, this.operations.logistics, this.operations.rescue);
     this.updateWorksite();
-    this.sky.material.uniforms.clockTime.value = this.time;
   }
 
   select(step) {

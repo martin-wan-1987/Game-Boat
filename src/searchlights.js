@@ -11,27 +11,26 @@ export function makeSearchlightUniforms(maxActors=1){
 export function searchlightGLSL(count=COUNT){return /* glsl */`
 uniform vec4 uSearchPosition[${count}],uSearchDirection[${count}];
 uniform vec3 uSearchColour;uniform vec2 uSearchCone;
-vec3 searchRadiance(vec3 p){
-  vec3 result=vec3(0.0);
-  for(int i=0;i<${count};i++){
-    vec3 delta=p-uSearchPosition[i].xyz;float distance=length(delta);
-    float cone=smoothstep(uSearchCone.x,uSearchCone.y,dot(delta/max(distance,.45),uSearchDirection[i].xyz));
-    float range=pow(clamp(1.0-pow(distance/uSearchDirection[i].w,4.0),0.0,1.0),2.0);
-    result+=uSearchColour*uSearchPosition[i].w*cone*range/max(dot(delta,delta),.2025);
-  }
-  return result;
+// The emitter's angular falloff and inverse-square range apply to scattering
+// in the air and illumination of the water at the same world point.
+float searchIrradiance(int i, vec3 p, out vec3 light) {
+  vec3 toSource = uSearchPosition[i].xyz - p;
+  float r2 = dot(toSource,toSource), range = uSearchDirection[i].w;
+  light = toSource * inversesqrt(max(r2,.2025));
+  float cone = smoothstep(uSearchCone.x,uSearchCone.y,dot(-light,uSearchDirection[i].xyz));
+  float d2 = r2 / (range*range);
+  float cut = clamp(1. - d2*d2,0.,1.);
+  return uSearchPosition[i].w * cone * cut*cut / max(r2,.2025);
 }
-vec3 searchSurface(vec3 p,vec3 n,vec3 view){
-  vec3 result=vec3(0.0);
+vec3 searchRadiance(vec3 p){
+  float sum=0.;
   for(int i=0;i<${count};i++){
-    vec3 delta=uSearchPosition[i].xyz-p;float distance=length(delta);
-    vec3 light=delta/max(distance,.45),halfway=normalize(light+view);
-    float cone=smoothstep(uSearchCone.x,uSearchCone.y,dot(-light,uSearchDirection[i].xyz));
-    float range=pow(clamp(1.0-pow(distance/uSearchDirection[i].w,4.0),0.0,1.0),2.0);
-    float incidence=max(dot(n,light),0.0),shine=pow(max(dot(n,halfway),0.0),120.0);
-    result+=uSearchColour*uSearchPosition[i].w*cone*range*(.022*incidence+.12*shine)/max(dot(delta,delta),.2025);
+    if(uSearchPosition[i].w>0.) {
+      vec3 light;
+      sum+=searchIrradiance(i,p,light);
+    }
   }
-  return result;
+  return uSearchColour*sum;
 }`;}
 
 export class Searchlights {

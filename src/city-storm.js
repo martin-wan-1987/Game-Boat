@@ -35,7 +35,11 @@ const bands = swell.map(({length,amplitude,bearing,phase}) => {
 export const STORM_HEIGHT_LIMIT = swell.reduce((sum,band)=>sum+band.amplitude,0);
 const leeTransmission = .19;
 const surfWidth = 37;
-const crestOnset = .115, whiteCrest = .32;
+// The strongest isolated, unbent carrier at full wind gain defines a regular
+// crest for this spectrum. Only extra directional compression from a group
+// or a locally shortened wavelength initiates offshore foam.
+const crestOnset = Math.max(...bands.map(b=>Math.hypot(b.kx,b.kz)*(b.first+2*b.second)));
+const whiteCrest = .32;
 const rolloffStart = .18, nyquist = .5; // cycles per sample
 const surfOnset = -.085, surfCrest = .175, recedingFoam = .16;
 
@@ -75,7 +79,8 @@ export function stormShelter(angle,shoreDistance) {
 export function filteredStormAt(x,z,time,shoreDistance,shelter,footprint) {
   const transmission = 1+(leeTransmission-1)*shelter;
   const windA=windPatch(x,z,time,windPatches[0]), windB=windPatch(x,z,time,windPatches[1]);
-  let height=0, slopeX=0, slopeZ=0, strain=0;
+  let height=0, slopeX=0, slopeZ=0;
+  let xx=0, xz=0, zz=0;
   for (const {kx,kz,omega,phase,first,second,bendA,bendB,gustMix,bandLimit} of bands) {
     const forcing=windA.value+(windB.value-windA.value)*gustMix;
     const t=Math.min(1,Math.max(0,(forcing-gainStart)/(gainEnd-gainStart)));
@@ -93,12 +98,19 @@ export function filteredStormAt(x,z,time,shoreDistance,shelter,footprint) {
     height += gain*wave;
     slopeX += gain*phaseX*slope+wave*gainSlope*(windA.x+(windB.x-windA.x)*gustMix);
     slopeZ += gain*phaseZ*slope+wave*gainSlope*(windA.z+(windB.z-windA.z)*gustMix);
-    strain += gain*Math.hypot(phaseX,phaseZ)*(fundamental*s+2*boundWave);
+    // A wave compresses along its local propagation direction. Superpose the
+    // directional strains before testing for a breaking crest. The maximum
+    // wind-patch bend is < 0.83k, so the local wavevector cannot vanish.
+    const weight=gain*(fundamental*s+2*boundWave)/Math.hypot(phaseX,phaseZ);
+    xx+=weight*phaseX*phaseX;
+    xz+=weight*phaseX*phaseZ;
+    zz+=weight*phaseZ*phaseZ;
   }
-  strain *= transmission;
-  const caps = smoothstep(crestOnset,whiteCrest,strain);
+  const trace=(xx+zz)*transmission;
+  const principal=.5*(trace+transmission*Math.hypot(xx-zz,2*xz));
+  const caps = smoothstep(crestOnset,whiteCrest,principal);
   const shoaling = 1-smoothstep(0,surfWidth,Math.abs(shoreDistance));
-  const wash = shoaling*transmission*(recedingFoam+(1-recedingFoam)*smoothstep(surfOnset,surfCrest,strain));
+  const wash = shoaling*transmission*(recedingFoam+(1-recedingFoam)*smoothstep(surfOnset,surfCrest,trace));
   return {height:height*transmission,slopeX:slopeX*transmission,slopeZ:slopeZ*transmission,foam:Math.max(caps,wash)};
 }
 
@@ -126,7 +138,7 @@ export const stormGLSL = /* glsl */`
   }
   void addStormBand(vec2 p,float time,vec2 k,float omega,float phase,
       float first,float second,float limit,float footprint,vec2 bend,float gustMix,
-      vec3 a,vec3 b,inout vec4 field) {
+      vec3 a,vec3 b,inout vec3 field,inout vec3 strain) {
     float cycles=limit*footprint*${1/(2*Math.PI)};
     first*=1.-smoothstep(${rolloffStart},${nyquist},cycles);
     second*=1.-smoothstep(${rolloffStart},${nyquist},2.*cycles);
@@ -138,22 +150,25 @@ export const stormGLSL = /* glsl */`
     vec2 phaseSlope=k+bend.x*a.yz+bend.y*b.yz;
     float s=sin(angle), boundWave=second*(2.*s*s-1.), wave=first*s+boundWave;
     float slope=cos(angle)*(first+4.*second*s);
-    field+=vec4(gain*wave,gain*slope*phaseSlope+wave*gainSlope,
-      gain*length(phaseSlope)*(first*s+2.*boundWave));
+    field+=vec3(gain*wave,gain*slope*phaseSlope+wave*gainSlope);
+    float weight=gain*(first*s+2.*boundWave)*inversesqrt(dot(phaseSlope,phaseSlope));
+    strain+=weight*phaseSlope.xxy*phaseSlope.xyy;
   }
   vec4 filteredStormAt(vec2 p,float time,float shoreDistance,float shelter,float footprint) {
-    vec4 field=vec4(0.);
+    vec3 field=vec3(0.),strain=vec3(0.);
     ${windPatches.map(({c,s,u,v,du,dv},i)=>
       `vec3 wind${i}=windPatch(p,time,vec2(${c},${s}),vec2(${u},${v}),vec2(${du},${dv}));`).join('\n    ')}
     ${bands.map(({kx,kz,omega,phase,first,second,bendA,bendB,gustMix,bandLimit}) =>
-      `addStormBand(p,time,vec2(${kx},${kz}),${omega},${phase},${first},${second},${bandLimit},footprint,vec2(${bendA},${bendB}),${gustMix},wind0,wind1,field);`).join('\n    ')}
+      `addStormBand(p,time,vec2(${kx},${kz}),${omega},${phase},${first},${second},${bandLimit},footprint,vec2(${bendA},${bendB}),${gustMix},wind0,wind1,field,strain);`).join('\n    ')}
     float transmission=mix(1.,${leeTransmission},shelter);
     field*=transmission;
-    float caps=smoothstep(${crestOnset},${whiteCrest},field.w);
+    strain*=transmission;
+    float trace=strain.x+strain.z;
+    float principal=.5*(trace+length(vec2(strain.x-strain.z,2.*strain.y)));
+    float caps=smoothstep(${crestOnset},${whiteCrest},principal);
     float shoaling=1.-smoothstep(0.,${surfWidth.toFixed(1)},abs(shoreDistance));
-    float wash=shoaling*transmission*mix(${recedingFoam},1.,smoothstep(${surfOnset},${surfCrest},field.w));
-    field.w=max(caps,wash);
-    return field;
+    float wash=shoaling*transmission*mix(${recedingFoam},1.,smoothstep(${surfOnset},${surfCrest},trace));
+    return vec4(field,max(caps,wash));
   }
   vec4 stormAt(vec2 p,float time,float shoreDistance,float shelter) {
     return filteredStormAt(p,time,shoreDistance,shelter,0.);

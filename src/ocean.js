@@ -9,12 +9,15 @@
  * so what you see is literally what the ship is floating on.
  */
 import * as THREE from 'three';
+import {OceanGrid} from './ocean-grid.js';
+import { reflectionGLSL } from './water-reflection.js';
 import { glslWaves, applyWaveUniforms } from './waves.js';
 import { cloudGLSL } from './atmosphere.js';
 import { repeatingTexture, tileNoise } from './sea-texture.js';
 import {searchlightGLSL} from './searchlights.js';
 import {solidWaterGLSL} from './solid-water.js';
 import {islandGLSL} from './islands.js';
+import {waterOptics, waterShadowVertex} from './water-optics.js';
 
 /* ------------------------------------------------------------------ *
  * Procedural textures
@@ -65,37 +68,6 @@ export function makeFoamTexture(size = 256) {
 }
 
 /* ------------------------------------------------------------------ *
- * Graded grid
- * ------------------------------------------------------------------ */
-function buildGrid(extent, seg, grade) {
-  const n = seg + 1;
-  const pos = new Float32Array(n * n * 3);
-  const remap = (u) => (Math.sinh(grade * u) / Math.sinh(grade)) * extent;
-  for (let j = 0; j < n; j++) {
-    const v = remap((j / seg) * 2 - 1);
-    for (let i = 0; i < n; i++) {
-      const u = remap((i / seg) * 2 - 1);
-      const k = (j * n + i) * 3;
-      pos[k] = u; pos[k + 1] = 0; pos[k + 2] = v;
-    }
-  }
-  const idx = new Uint32Array(seg * seg * 6);
-  let p = 0;
-  for (let j = 0; j < seg; j++) {
-    for (let i = 0; i < seg; i++) {
-      const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
-      idx[p++] = a; idx[p++] = c; idx[p++] = b;
-      idx[p++] = b; idx[p++] = c; idx[p++] = d;
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
-  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), extent * 1.5);
-  return g;
-}
-
-/* ------------------------------------------------------------------ *
  * Ocean
  * ------------------------------------------------------------------ */
 export class Ocean {
@@ -114,16 +86,13 @@ export class Ocean {
     this.rippleTex = ripple;
     this.foamTex = foamTex;
 
-    this.uniforms = Object.assign({}, waveUniforms,searchlightUniforms,solidWater.uniforms, {
+    this.uniforms = Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.lights), waveUniforms,searchlightUniforms,solidWater.uniforms, {
       uOffset:      { value: new THREE.Vector2() },
       uEnvMap:      { value: null },
-      uReflection:  { value: null },
-      uReflectionMatrix: { value: new THREE.Matrix4() },
       uSunDir:      { value: new THREE.Vector3(0, 1, 0) },
       uSunColor:    { value: new THREE.Color(1, 0.95, 0.85) },
       uSunStrength: { value: 2.9 },
-      uDeepColor:   { value: new THREE.Color(0x10404c) },
-      uShallowColor:{ value: new THREE.Color(0x2a6970) },
+      uDeepColor:   { value: new THREE.Color(0x18505b) },
       uSSSColor:    { value: new THREE.Color(0x48a69c) },
       uFoamColor:   { value: new THREE.Color(0xe6f0f5) },
       uFogColor:    { value: new THREE.Color(0x9fb3c4) },
@@ -134,29 +103,30 @@ export class Ocean {
       uExposure:    { value: 1.0 },
     });
 
-    const geo = buildGrid(extent, seg, grade);
-    // finest cell size — used to snap the grid so vertices never swim
-    this.finestCell = (Math.sinh(grade / seg) / Math.sinh(grade)) * extent;
+    const geo = new OceanGrid(extent, seg, grade);
 
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
+      lights: true,
       vertexShader: /* glsl */`
+        ${waterShadowVertex}
         ${glslWaves()}
         uniform vec2 uOffset;
+        attribute vec2 cellSpan;
         varying vec3  vWorld;
         varying vec3  vNrm;
+        varying float vSlopePower;
         varying float vFoam;
-        varying float vHeight;
         varying float vDist;
 
         void main() {
           vec2 wp = position.xz + uOffset;
-          WaveSample s = sampleWaves(wp);
+          WaveSample s = sampleWaves(wp, cellSpan, vSlopePower);
           vec3 worldPos = vec3(s.pos.x, s.pos.y, s.pos.z);
 
           vWorld  = worldPos;
+          projectWaterShadow(worldPos);
           vNrm    = s.nrm;
-          vHeight = s.pos.y;
           vDist   = distance(worldPos, cameraPosition);
 
           // Whitecaps follow compression / breaking, not world elevation.
@@ -173,6 +143,7 @@ export class Ocean {
       `,
       fragmentShader: /* glsl */`
         precision highp float;
+        ${waterOptics}
         ${cloudGLSL()}
         ${searchlightGLSL(searchlightUniforms.uSearchPosition.value.length)}
         ${solidWaterGLSL(solidWater.maxEdges,solidWater.maxActors)}
@@ -181,7 +152,6 @@ export class Ocean {
         uniform vec3  uSunDir;
         uniform vec3  uSunColor;
         uniform vec3  uDeepColor;
-        uniform vec3  uShallowColor;
         uniform vec3  uSSSColor;
         uniform vec3  uFoamColor;
         uniform vec3  uFogColor;
@@ -190,16 +160,15 @@ export class Ocean {
         uniform float uRippleAmt;
         uniform float uExposure;
         uniform float uSunStrength;
-        uniform mat4 uReflectionMatrix;
-        uniform sampler2D uReflection;
+        ${reflectionGLSL}
         uniform samplerCube uEnvMap;
         uniform sampler2D   uRippleNrm;
         uniform sampler2D   uFoamTex;
 
         varying vec3  vWorld;
         varying vec3  vNrm;
+        varying float vSlopePower;
         varying float vFoam;
-        varying float vHeight;
         varying float vDist;
 
         void main() {
@@ -221,60 +190,61 @@ export class Ocean {
           vec3 ripple = texture2D(uRippleNrm, crossWind * uv * .24 + vec2(.014, -.019) * uTime).rgb;
           vec2 s2 = (chop.rg * 2.0 - 1.0) * across;
           vec2 s3 = (ripple.rg * 2.0 - 1.0) * crossWind;
-          vec2 slope = (.70 * s1 + .43 * s2 + .22 * s3) * uRippleAmt * fade;
-          vec3 N = normalize(gN + vec3(slope.x, 0.0, slope.y) * gN.y);
-          float variance = max(0.0, .49 * (swell.b - dot(s1,s1))
-            + .185 * (chop.b - dot(s2,s2)) + .048 * (ripple.b - dot(s3,s3)));
+          vec3 gains = vec3(.70, .43, .22) * uRippleAmt;
+          vec2 slope = (gains.x * s1 + gains.y * s2 + gains.z * s3) * fade;
+          vec3 N = normalize(gN - vec3(slope.x, 0.0, slope.y) * gN.y);
+          float variance = dot(gains * gains, vec3(unresolvedSlope(swell, fade),
+            unresolvedSlope(chop, fade), unresolvedSlope(ripple, fade)));
+          float alpha2 = waterAlphaSquared(N, variance + vSlopePower);
 
-          float sun = cloudTransmission(vWorld, uSunDir);
-          float crest = smoothstep(-1.6, 3.8, vHeight);
-          vec3 body = mix(uDeepColor, uShallowColor, crest * .54);
-          body *= (.62 + .38 * sun) * (1.0 - .79 * uNight);
+          float sun = cloudTransmission(vWorld, uSunDir) * waterSunVisibility();
+          vec3 body = uDeepColor * (.62 + .38 * sun) * (1.0 - .79 * uNight);
 
           // Sky follows the reflected ray. The planar target contains solid
           // objects over transparent black and contributes their silhouettes.
           vec3 R = reflect(-V, N);
-          R.y = abs(R.y);
           vec3 sky = textureCube(uEnvMap, R).rgb;
           sky = mix(sky, uFogColor, .32 * (1.0 - smoothstep(.02, .45, R.y)));
           sky = mix(sky, vec3(.022, .036, .065), uNight);
           vec4 cloud = cloudSky(vWorld, R, uSunDir);
           sky = mix(sky, cloud.rgb, cloud.a);
-          vec4 reflected = uReflectionMatrix * vec4(vWorld.x, 0.0, vWorld.z, 1.0);
-          vec2 reflectionUV = reflected.xy / reflected.w + N.xz * .031 * fade;
-          vec2 edge = min(reflectionUV, 1.0 - reflectionUV);
-          float inside = smoothstep(.0, .035, min(edge.x,edge.y)) * step(0.0, reflected.w);
-          vec4 geometry = texture2D(uReflection, clamp(reflectionUV, .001, .999));
-          sky = sky * (1.0 - geometry.a * inside) + geometry.rgb * inside;
+          sky = mix(body, sky, skyFraction(R, alpha2));
+          vec4 geometry = reflectedGeometry(vWorld, N, R);
+          sky = sky * (1.0 - geometry.a) + geometry.rgb;
 
-          float nv = clamp(dot(N, V), .001, 1.0);
-          float fres = .0204 + .9796 * pow(1.0 - nv, 5.0);
+          float fres = waterFresnel(dot(N, V));
           vec3 col = mix(body, sky, fres);
 
-          // Integrate unresolved texture and geometric slope variance.
-          // Sunlight enters only through the direct GGX term.
-          vec3 dNx = dFdx(N), dNy = dFdy(N);
-          vec3 H = normalize(uSunDir + V);
-          float nh = max(dot(N, H), 0.0), nl = max(dot(N, uSunDir), .0);
-          float alpha2 = .0013 + .52 * variance + .10 * (dot(dNx,dNx) + dot(dNy,dNy)) + .018 * (1.0 - fade);
-          float denominator = nh * nh * (alpha2 - 1.0) + 1.0;
-          float distribution = alpha2 / (3.14159265 * denominator * denominator);
-          float smith = .5 / max(.001, nl * sqrt(nv * nv * (1.0 - alpha2) + alpha2)
-                                + nv * sqrt(nl * nl * (1.0 - alpha2) + alpha2));
-          float fSun = .0204 + .9796 * pow(1.0 - max(dot(V, H), .0), 5.0);
-          col += uSunColor * uSunStrength * sun * nl * distribution * smith * fSun;
-          col += searchSurface(vWorld,N,V);
+          float nl = max(dot(N, uSunDir), .0);
+          col += uSunColor * uSunStrength * sun * waterSunGlint(N, V, uSunDir, alpha2);
+          float lampIlluminance = 0.;
+          for(int i=0; i<${searchlightUniforms.uSearchPosition.value.length}; i++) {
+            if(uSearchPosition[i].w>0.) {
+              vec3 toLamp;
+              float irradiance = searchIrradiance(i, vWorld, toLamp);
+              float glint = waterSunGlint(N, V, toLamp, alpha2);
+              lampIlluminance += irradiance * max(dot(N, toLamp), 0.);
+              col += uSearchColour * irradiance * glint;
+            }
+          }
+          // Diffuse volume return and white foam intercept the same light.
+          vec3 lampDiffuse = uSearchColour * (lampIlluminance / 3.14159265);
+          col += uDeepColor * (1. - fres) * lampDiffuse;
 
           float facingLight = max(dot(-V, uSunDir), 0.0);
-          float transmitted = crest * facingLight * facingLight * (.32 + .68 * sun);
-          col += uSSSColor * transmitted * .41 * (1.0 - .95 * uNight);
+          // A backlit wave face can scatter light towards the camera. An
+          // elevated patch of otherwise level deep water has the same colour.
+          float backSlope = max(0., -dot(gN.xz, uSunDir.xz));
+          float transmitted = backSlope * facingLight * facingLight * sun;
+          col += uSSSColor * transmitted * (1.0 - fres) * (1.0 - .95 * uNight);
 
           vec2 drift = vec2(-.11, .036) * uTime;
           float sheet = texture2D(uFoamTex, (uv + drift) * .035).a;
           float lace = texture2D(uFoamTex, across * uv * .13 - drift * .027).a;
           float foam = smoothstep(.10, .62, vFoam - (1.0 - sheet) * .38);
           float coverage = foam * mix(.42, .96, smoothstep(.29, .72, lace + .15 * foam));
-          vec3 foamLight = uFoamColor * (.28 + .40 * sun + .22 * nl) * (1.0 - .78 * uNight);
+          vec3 foamLight = uFoamColor * (.28 + (.40 + .22 * nl) * sun) * (1.0 - .78 * uNight);
+          foamLight += uFoamColor * lampDiffuse;
           col = mix(col, foamLight, coverage);
 
           // ---- distance fade / fog -------------------------------------
@@ -288,17 +258,18 @@ export class Ocean {
     });
 
     this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.onBeforeRender = (_renderer,_scene,camera,geometry) => geometry.select(camera,this.uniforms);
+    this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 0;
     this.mesh.matrixAutoUpdate = false;
   }
 
+  get finestCell() { return this.mesh.geometry.finestCell; }
+
   setEnvMap(tex) { this.uniforms.uEnvMap.value = tex; }
   setClouds(clouds) { Object.assign(this.uniforms,clouds.uniforms); }
-  setReflection(texture, matrix) {
-    this.uniforms.uReflection.value = texture;
-    this.uniforms.uReflectionMatrix.value = matrix;
-  }
+  setReflection(reflection) { Object.assign(this.uniforms,reflection.uniforms); }
   setSun(dir, color) {
     this.uniforms.uSunDir.value.copy(dir);
     this.uniforms.uSunColor.value.copy(color);
@@ -318,7 +289,7 @@ export class Ocean {
     // coarse vertices — the "water clipping into the hull" artefact. With a
     // camera-centred grid, orbiting put the ship 600 m out in 5-10 m cells.
     // Snapping to whole cells keeps the vertices static in world space.
-    const c = this.finestCell * 4;
+    const c = this.mesh.geometry.snapStep;
     this.uniforms.uOffset.value.set(
       Math.round(shipPos.x / c) * c,
       Math.round(shipPos.z / c) * c,
@@ -333,8 +304,7 @@ export class Ocean {
     if (seg >= this.seg) return;
     this.seg = seg;
     this.mesh.geometry.dispose();
-    this.mesh.geometry = buildGrid(this.extent, seg, this.grade);
-    this.finestCell = (Math.sinh(this.grade / seg) / Math.sinh(this.grade)) * this.extent;
+    this.mesh.geometry = new OceanGrid(this.extent, seg, this.grade);
   }
 
   dispose() {

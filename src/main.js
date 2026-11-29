@@ -287,7 +287,7 @@ class Game {
     this.ocean.setSun(this.skySys.sunDir, sunCol);
     this.ocean.setFog(this.skySys.scene.fog.color, this.skySys.fogDensity);
     this.waterReflection = new WaterReflection(Math.ceil(innerWidth * 0.5), Math.ceil(innerHeight * 0.5));
-    this.ocean.setReflection(this.waterReflection.texture, this.waterReflection.worldToUV);
+    this.ocean.setReflection(this.waterReflection);
   }
 
   buildFX() {
