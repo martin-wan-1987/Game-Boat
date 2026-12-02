@@ -271,14 +271,7 @@ export class CityHarbor {
 
   toggleFirstPerson() {
     this.firstPerson=!this.firstPerson;
-    if(this.firstPerson){
-      const start=this.elevator.playerPoint;
-      this.player.x=start.x;this.player.y=start.y;this.player.z=start.z;
-      this.player.yaw=this.elevator.heading+Math.PI;this.player.pitch=0;
-      this.camera.fov=45;this.camera.updateProjectionMatrix();
-    } else {
-      this.camera.fov=45;this.camera.updateProjectionMatrix();
-    }
+    this.camera.fov=45;this.camera.updateProjectionMatrix();
     this.positionCamera();
   }
 }
