@@ -249,16 +249,19 @@ export class CityHarbor {
     const max=this.landscape.outerRadius+1;
     const radial=Math.hypot(x,z);
     if(radial>max){x*=max/radial;z*=max/radial;}
-    const support=this.landscape.walkHeight?.(x,z,1.0);
+    let support=this.landscape.walkHeight?.(x,z,1.0);
     if(support===undefined){
       const xSupport=this.landscape.walkHeight?.(x,this.player.z,1.0);
       const zSupport=this.landscape.walkHeight?.(this.player.x,z,1.0);
-      if(xSupport!==undefined){z=this.player.z;this.player.y=xSupport;}
-      else if(zSupport!==undefined){x=this.player.x;this.player.y=zSupport;}
+      if(xSupport!==undefined){z=this.player.z;support=xSupport;}
+      else if(zSupport!==undefined){x=this.player.x;support=zSupport;}
       else return;
     }
     this.player.x=x;this.player.z=z;
-    this.player.y=this.elevator.floorFor(this.player);
+    const platform=this.elevator.floorFor(this.player);
+    const onPlatform=this.elevator.platformY!==undefined
+      && Math.hypot(this.player.x-this.elevator.x,this.player.z-this.elevator.z)<=8;
+    this.player.y=onPlatform?platform:support;
   }
 
   interact() {
