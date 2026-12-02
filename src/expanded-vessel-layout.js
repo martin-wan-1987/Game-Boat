@@ -94,31 +94,31 @@ export const TYPHOON=completeVessel({
 });
 SPIRIT.operatingDraft=draftForBuoyancyScale(SPIRIT,SPIRIT.draft);
 
-// ZZQ is a large, enclosed ark rather than a combatant.  The proportions
-// follow the film's ocean-going evacuation vessel: a very broad pressure
-// hull, high multi-level galleries and a rounded, enclosed bow.  Its visual
-// fittings remain estimates, while this single spec supplies the same loft,
-// deck outline and hydrostatic surfaces used by physics and camera controls.
+// ZZQ is a large, enclosed ark rather than a combatant.  The proportions are
+// a shot-based estimate from the Sony and Rotten Tomatoes clips listed in
+// qa/2026-12-03/noahs-ark-reference-sources.md.  They are not engineering
+// dimensions.  The same spec still supplies the loft, deck outline and
+// hydrostatic surfaces used by physics and camera controls.
 export const NOAHS_ARK=completeVessel({
   id:'noahs-ark-zzq',name:"Noah's Ark ZZQ",displayName:'诺亚方舟 ZZQ',designation:'ARK ZZQ',number:'ZZQ',
-  appearance:{hull:'#424a50',antifoul:'#252b30',deck:'#716c63',paint:0xb2aea4,rust:.045},
-  length:320,beamWater:64,draft:13,operatingDraft:13,designMass:145000000,deckY:15.8,hullTopY:15.55,
-  cg:[-8,-2.2,0],gyradiusRoll:25,gyradiusPitch:92,gyradiusYaw:92,
-  bridgeEye:[24,57,0],deckEye:[92,23,-22],walkStart:[118,-14],
-  superstructure:{x:-10,z:0,length:184,width:48,centreY:35,topY:64},
-  downflood:{height:29,halfBeam:29},lossPoint:[-10,23,0],
-  dynamics:{...BATTLESHIP.dynamics,wettedArea:24700,swayArea:6100,friction:.0028,surgeRecovery:.46,
-    rollLinear:5.4e8,rollQuadratic:5.1e8,pitchDamping:5.0e10,yawDamping:2.0e10,
-    thrust:3.15e7,freeSpeed:18,rudderArea:88,rudderDepth:10,clr:[-35,-8.5,0]},
+  appearance:{hull:'#374149',antifoul:'#33282a',deck:'#59636b',paint:0x7b858b,rust:.035},
+  length:384,beamWater:68,draft:14,operatingDraft:14,designMass:185000000,deckY:16.8,hullTopY:16.55,
+  cg:[-8,-2.4,0],gyradiusRoll:26,gyradiusPitch:108,gyradiusYaw:108,
+  bridgeEye:[22,51,0],deckEye:[114,24,-24],walkStart:[142,-16],
+  superstructure:{x:-2,z:0,length:260,width:46,centreY:34,topY:58},
+  downflood:{height:27,halfBeam:30},lossPoint:[-8,24,0],
+  dynamics:{...BATTLESHIP.dynamics,wettedArea:29200,swayArea:6900,friction:.0028,surgeRecovery:.46,
+    rollLinear:6.8e8,rollQuadratic:6.4e8,pitchDamping:7.0e10,yawDamping:2.7e10,
+    thrust:3.85e7,freeSpeed:18,rudderArea:98,rudderDepth:11,clr:[-42,-9.5,0]},
   hullStations:[[0,.11,.18,2.4,1.8,.05],[.025,.36,.58,2.7,2,.06],[.10,.66,.88,2.95,2.2,.045],
     [.22,.88,.98,3.08,2.3,.035],[.44,.995,1,3.2,2.4,.025],[.67,.98,.99,3.18,2.35,.045],
     [.82,.91,.95,3.1,2.25,.09],[.91,.72,.88,2.95,2.1,.13],[.97,.42,.68,2.55,1.9,.16],[1,.10,.32,2.1,1.7,.12]],
   houses:[
-    {x:-12,z:0,y0:15.8,y1:26,l0:194,w0:50,l1:184,w1:44,corner:10},
-    {x:-10,z:0,y0:26,y1:37,l0:174,w0:43,l1:158,w1:37,corner:8},
-    {x:-2,z:0,y0:37,y1:49,l0:143,w0:35,l1:124,w1:29,corner:7},
-    {x:12,z:0,y0:49,y1:62,l0:96,w0:27,l1:76,w1:21,corner:6},
+    {x:0,z:0,y0:16.8,y1:27.0,l0:278,w0:50,l1:264,w1:44,corner:11},
+    {x:-2,z:0,y0:27.0,y1:37.5,l0:252,w0:44,l1:236,w1:38,corner:9},
+    {x:6,z:0,y0:37.5,y1:47.5,l0:204,w0:37,l1:184,w1:31,corner:8},
+    {x:16,z:0,y0:47.5,y1:56.5,l0:92,w0:26,l1:74,w1:21,corner:6},
   ],
   weapons:[],battery:{},
-  propulsion:{shafts:[-20,-7,7,20].map(z=>shaft(-148,-9.2,z,3.6,150)),rudders:[-19,19].map(z=>rudder(-157,-8.4,z,6.5,10))},
+  propulsion:{shafts:[-21,-8,8,21].map(z=>shaft(-180,-10.2,z,3.9,150)),rudders:[-20,20].map(z=>rudder(-188,-9.4,z,7,11))},
 });

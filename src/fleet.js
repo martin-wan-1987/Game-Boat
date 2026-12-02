@@ -26,7 +26,7 @@ export const FLEET=[
   {spec:YAMATO,combat:'yamato',build:createYamato,icon:'⚓',type:'重型战列舰',description:'大和号：三座三联装 460 mm 主炮、宝塔舰桥、副炮与防空炮。',load:'选舷齐射 · 旋转主炮 · 强后坐力'},
   {spec:IOWA,combat:'iowa',build:createIowa,icon:'⚓',type:'衣阿华级战列舰',description:'衣阿华 BB-61：三座三联装 406 mm 主炮、双联装副炮、四轴动力。',load:'选舷齐射 · 旋转主炮 · 强后坐力'},
   {spec:TYPHOON,combat:'submarine',build:createTyphoon,icon:'⚓',type:'核动力潜艇',description:'941 台风级：宽体船壳、双轴推进、导弹舱盖和可伸缩潜望镜。',load:'海面航行 · 可伸缩潜望镜'},
-  {spec:NOAHS_ARK,build:createNoahsArk,icon:'🚢',type:'大型弧形方舟',description:'诺亚方舟 ZZQ：电影风格的大型弧形封闭船体、多层避难舱、观景穹顶与四轴推进器。',load:'自由海况 · 分层方舟结构'},
+  {spec:NOAHS_ARK,build:createNoahsArk,icon:'🚢',type:'大型弧形方舟',description:'诺亚方舟 ZZQ：宽大封闭楔形艏、连续低矮分层上层、长条水平窗带与艉部四轴推进。',load:'自由海况 · 封闭式方舟结构'},
   ...MODERN_WARSHIPS.map(spec=>({spec,combat:'destroyer',build:options=>createModernWarship(spec,options),icon:'⚓',type:'导弹驱逐舰',
     description:`${spec.designation}：独立舰壳、雷达、垂发与舰艉直升机平台布置。`,load:'自动主炮 · 近防炮 · 20 发导弹'})),
   ...NUCLEAR_CARRIERS.map(spec=>({spec,combat:spec.family,build:options=>createNuclearCarrier(spec,options),icon:'🛳',type:spec.family==='ford'?'福特级核动力航母':'尼米兹级核动力航母',
