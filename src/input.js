@@ -3,7 +3,7 @@ import { TSUNAMI_TIERS } from './tsunami.js';
 import { viewport } from './viewport.js';
 const cityKeys = new Map([
   ['arrowleft','prev'], ['arrowright','next'], ['enter','reinforce'], [' ','reinforce'],
-  ['p','pause'], ['escape','pause'], ['q','exit'],
+  ['p','pause'], ['escape','pause'], ['q','exit'], ['c','camera'],
 ]);
 const smoothRudder=(value,want,dt)=>value+(want-value)*Math.min(1,dt*(want===0?2.6:3.4));
 
@@ -57,6 +57,17 @@ export class Input {
         if(action){
           e.preventDefault();
           if(!e.repeat && (this.viewInteractive || action==='pause' || action==='exit'))this.hooks.onCityAction(action);
+          return;
+        }
+        // City movement consumes the same press map as every other scene.
+        // The HUD remains a separate pointer target, while WASD and E belong
+        // to the canvas/controller when the city is running.
+        if(this.viewInteractive && ['w','a','s','d','shift'].includes(k)){
+          this.presses.set(`key:${k}`,k);e.preventDefault();return;
+        }
+        if(this.viewInteractive && k==='e'){
+          if(!e.repeat)this.hooks.onCityInteract?.();
+          e.preventDefault();return;
         }
         return;
       }

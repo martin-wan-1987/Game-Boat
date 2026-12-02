@@ -165,6 +165,14 @@ export class Screens {
     label('cityPopulation',`居民 ${status.population} 人`);
     label('cityForecast',paused?'守城已暂停':`第 ${status.waveCount+1} 波 · ${Math.ceil(status.secondsToImpact)} 秒抵岸`);
     label('cityBearing',`${status.direction}侧浪峰海拔 ${status.incomingHeight.toFixed(1)} 米 → ${status.targetSector+1} 号堤`);
+    const elevator=status.elevator;
+    label('cityCamera',status.firstPerson?'总览视角':'第一人称');
+    const elevatorButton=$('cityElevatorAction');
+    elevatorButton.disabled=!status.firstPerson || !elevator?.near || elevator.moving;
+    elevatorButton.textContent=elevator?.moving?'电梯运行中':(elevator?.progress>.5?'返回岸线':'乘坐电梯');
+    label('cityViewPrompt',status.firstPerson
+      ? (elevator?.moving ? `${elevator.prompt} · 请留在轿厢内` : elevator?.near ? elevator.prompt : '第一人称 · WASD 行走 · 拖动画面转头 · C 返回总览')
+      : '总览视角 · 拖动画面观察 · C 进入第一人称');
     label('cityOutcome',status.lastOutcome);
     label('cityStatus',`${status.selectedSector+1} 号堤 · 堤顶海拔 ${status.wallCrown.toFixed(1)} 米 · ${status.level}/${status.maxLevel} 级`);
     label('cityStock',`工程物资 ${status.engineering} · 运营物资 ${status.civic}`);

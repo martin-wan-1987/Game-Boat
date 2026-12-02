@@ -8,6 +8,7 @@ import {createCitySkyUniforms,createCitySun,makeCitySky} from './city-sky.js';
 import {CityOperations} from './city-operations.js';
 import {CityTraffic} from './city-traffic.js';
 import {CityReclamation} from './city-reclamation.js';
+import {CityElevator} from './city-elevator.js';
 
 const openingYaw=-2.66, openingElevation=.27;
 
@@ -16,6 +17,7 @@ export class CityHarbor {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45,1,1,7500);
     this.landscape = createCityLandscape();
+    this.elevator = new CityElevator(this.landscape);
     this.sun = createCitySun();
     const skyUniforms=createCitySkyUniforms({light:this.sun});
     this.sunDirection=skyUniforms.sunDirection.value;
@@ -30,7 +32,7 @@ export class CityHarbor {
     this.reclamation = new CityReclamation(this.landscape);
     this.focus = new THREE.Vector3();
     this.overviewFocus = new THREE.Vector3();
-    this.scene.add(this.landscape.group, this.water.group, this.sky, this.traffic.group, this.reclamation.group,
+    this.scene.add(this.landscape.group, this.elevator.group, this.water.group, this.sky, this.traffic.group, this.reclamation.group,
       new THREE.HemisphereLight(0xd8e3ea,0x879490,1.7), this.sun,this.sun.target);
     this.reset();
   }
@@ -41,6 +43,14 @@ export class CityHarbor {
     this.landscape.setHousing(0);
     // The first view looks past the harbour and runway towards the summit.
     this.yaw=openingYaw; this.elevation=openingElevation; this.magnification=1;
+    this.firstPerson = false;
+    this.player = this.player || {x:0,z:0,yaw:0,pitch:0,run:false};
+    this.elevator.reset();
+    const start=this.elevator.playerPoint;
+    this.player.x=start.x;this.player.z=start.z;
+    this.player.y=start.y;
+    this.player.yaw=this.elevator.heading + Math.PI;
+    this.player.pitch=0;this.player.run=false;
     this.overviewFocus.copy(this.landscape.viewBounds.center).lerp(new THREE.Vector3(0,TERRACE_Y,0),.70);
     this.focus.copy(this.overviewFocus);
     this.syncCoast();
@@ -58,10 +68,12 @@ export class CityHarbor {
     const next = this.incoming, ops = this.operations.status(this.selectedSector);
     return {...ops, secondsToImpact:Math.max(0,next.impact-this.time), direction:next.direction,
       targetSector:next.sector, incomingHeight:next.height, selectedSector:this.selectedSector,
-      wallHeight:wallHeight(ops.level), wallCrown:wallCrown(ops.level)};
+      wallHeight:wallHeight(ops.level), wallCrown:wallCrown(ops.level),
+      firstPerson:this.firstPerson,
+      elevator:{...this.elevator.status,near:this.player?this.elevator.canInteract(this.player):false}};
   }
 
-  update(dt) {
+  update(dt,keys=new Set()) {
     this.operations.advance(dt, this.water, kind => {
       if (kind === 'expand') {
         this.landscape.setExpansion(this.operations.expansions,this.operations.levels);
@@ -75,6 +87,9 @@ export class CityHarbor {
     this.water.update(this.time);
     this.traffic.update(this.time, this.operations.logistics, this.operations.rescue);
     this.updateWorksite();
+    this.walkStep(dt,keys);
+    this.elevator.update(dt,this.player);
+    this.positionCamera();
   }
 
   select(step) {
@@ -118,6 +133,7 @@ export class CityHarbor {
     const levels = this.operations.levels;
     levels.forEach((level, sector) => this.landscape.setLevel(sector, level));
     this.water.syncCoast(levels);
+    this.elevator.sync();
     const {center,radius} = this.landscape.viewBounds, bounds=radius+25;
     this.sun.target.position.copy(center);
     this.sun.position.copy(this.sunDirection).multiplyScalar(bounds * 2).add(center);
@@ -154,12 +170,25 @@ export class CityHarbor {
   }
 
   orbit(dx,dy) {
+    if(this.firstPerson){this.look(dx,dy);return;}
     this.yaw-=dx*.006;
     this.elevation=THREE.MathUtils.clamp(this.elevation+dy*.004,.18,1.35);
     this.positionCamera();
   }
 
+  look(dx,dy) {
+    this.player.yaw-=dx*.004;
+    this.player.pitch=THREE.MathUtils.clamp(this.player.pitch-dy*.004,-1.15,1.15);
+    this.positionCamera();
+  }
+
   zoom(delta, pointer) {
+    if(this.firstPerson){
+      this.camera.fov=THREE.MathUtils.clamp(this.camera.fov*Math.exp(delta*.0014),30,70);
+      this.camera.updateProjectionMatrix();
+      this.positionCamera();
+      return;
+    }
     const before=this.magnification;
     const nearest=40/this.overviewDistance;
     this.magnification=THREE.MathUtils.clamp(before*Math.exp(delta*.0014),nearest,1.75);
@@ -179,6 +208,20 @@ export class CityHarbor {
   }
 
   positionCamera() {
+    if(this.firstPerson){
+      const p=this.player, riding=this.elevator.riding;
+      const floor=this.elevator.floorFor(p);
+      this.camera.far=7500;
+      this.camera.position.set(p.x,floor+1.72,p.z);
+      const cp=Math.cos(p.pitch), target=new THREE.Vector3(
+        p.x+Math.sin(p.yaw)*cp*20,
+        floor+1.72+Math.sin(p.pitch)*20,
+        p.z+Math.cos(p.yaw)*cp*20);
+      this.camera.lookAt(target);
+      this.camera.updateMatrixWorld();
+      this.sky.position.copy(this.camera.position);
+      return;
+    }
     const sceneRadius=this.landscape.viewBounds.radius;
     const radius=this.overviewDistance*this.magnification;
     this.camera.far = Math.max(7500, radius + sceneRadius + this.sky.geometry.parameters.radius);
@@ -190,5 +233,49 @@ export class CityHarbor {
     this.camera.lookAt(this.focus);
     this.camera.updateMatrixWorld();
     this.sky.position.copy(this.camera.position);
+  }
+
+  walkStep(dt,keys) {
+    if(!this.firstPerson || this.elevator.riding || !this.player)return;
+    let forward=Number(keys.has('w'))-Number(keys.has('s'));
+    let strafe=Number(keys.has('d'))-Number(keys.has('a'));
+    if(!forward&&!strafe)return;
+    const length=Math.hypot(forward,strafe);
+    const speed=keys.has('shift')?18:8;
+    const fx=Math.sin(this.player.yaw),fz=Math.cos(this.player.yaw);
+    const rx=Math.cos(this.player.yaw),rz=-Math.sin(this.player.yaw);
+    let x=this.player.x+(fx*forward+rx*strafe)*speed*dt/length;
+    let z=this.player.z+(fz*forward+rz*strafe)*speed*dt/length;
+    const max=this.landscape.outerRadius+1;
+    const radial=Math.hypot(x,z);
+    if(radial>max){x*=max/radial;z*=max/radial;}
+    const support=this.landscape.walkHeight?.(x,z,1.0);
+    if(support===undefined){
+      const xSupport=this.landscape.walkHeight?.(x,this.player.z,1.0);
+      const zSupport=this.landscape.walkHeight?.(this.player.x,z,1.0);
+      if(xSupport!==undefined){z=this.player.z;this.player.y=xSupport;}
+      else if(zSupport!==undefined){x=this.player.x;this.player.y=zSupport;}
+      else return;
+    }
+    this.player.x=x;this.player.z=z;
+    this.player.y=this.elevator.floorFor(this.player);
+  }
+
+  interact() {
+    if(!this.firstPerson)return false;
+    return this.elevator.trigger(this.player);
+  }
+
+  toggleFirstPerson() {
+    this.firstPerson=!this.firstPerson;
+    if(this.firstPerson){
+      const start=this.elevator.playerPoint;
+      this.player.x=start.x;this.player.y=start.y;this.player.z=start.z;
+      this.player.yaw=this.elevator.heading+Math.PI;this.player.pitch=0;
+      this.camera.fov=45;this.camera.updateProjectionMatrix();
+    } else {
+      this.camera.fov=45;this.camera.updateProjectionMatrix();
+    }
+    this.positionCamera();
   }
 }

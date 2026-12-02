@@ -364,6 +364,7 @@ class Game {
         else if (this.rig.mode === 'orbit') this.rig.zoomBy(d);
       },
       onCityAction: (action) => this.cityAction(action),
+      onCityInteract: () => this.city?.interact(),
       onThrottle: (v) => { this.hud.setThrottle(v); },
       onAnchor: () => this.toggleAnchor(),
       onTsunami: (t) => this.fireTsunami(t),
@@ -429,6 +430,8 @@ class Game {
       this.paused=!this.paused;
       this.clock.getDelta();
     }else if(!this.paused){
+      if(action==='camera')this.city.toggleFirstPerson();
+      if(action==='elevator')this.city.interact();
       if(action==='prev'||action==='next')this.city.select(action==='prev'?-1:1);
       if(action==='reinforce')this.city.reinforce();
       if(action==='house'||action==='expand')this.city.build(action);
@@ -707,7 +710,7 @@ class Game {
   step(dt) {
     if(!this.running||this.paused||this.showHelp||this.resultShown)return;
     if(this.mode==='city'){
-      this.city.update(dt);
+      this.city.update(dt,this.input.keys);
       this.screens.updateCity(this.city.status,false);
       return;
     }

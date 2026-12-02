@@ -63,6 +63,7 @@
   .city-panel strong{display:block;font-size:17px;line-height:1.4;font-weight:600}
   .city-panel p{font-size:13px;line-height:1.5;color:#dae9e8;overflow-wrap:anywhere}
   #cityOutcome:not(:empty){color:#f6dcb6;border-top:1px solid #4c666b;margin-top:4px;padding-top:3px}
+  #cityViewPrompt{color:#f0d48f}
   #cityHud button{pointer-events:auto;background:#19343c;border:1px solid #769297;color:#f4f4e9;
     font:600 14px/1.25 var(--sans);padding:7px 12px}
   #cityHud button:hover{border-color:#edc67b}
@@ -645,9 +646,12 @@
       <div class="city-heading"><h2>孤城御潮</h2><p id="cityPopulation"></p></div>
       <strong id="cityForecast"></strong>
       <p id="cityBearing"></p>
+      <p id="cityViewPrompt" role="status"></p>
       <p id="cityOutcome" role="status"></p>
     </div>
     <div class="city-actions">
+      <button id="cityCamera" type="button" data-city-action="camera">第一人称</button>
+      <button id="cityElevatorAction" type="button" data-city-action="elevator" disabled>电梯</button>
       <button id="cityPause" aria-keyshortcuts="P Escape" title="暂停或继续（P / Esc）" type="button" data-city-action="pause">暂停</button>
       <button id="cityExit" aria-keyshortcuts="Q" title="返回模式（Q）" type="button" data-city-action="exit">返回</button>
     </div>
