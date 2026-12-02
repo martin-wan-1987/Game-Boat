@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {HOUBEI,LIAONING,SPIRIT,YAMATO,IOWA,TYPHOON} from './expanded-vessel-layout.js';
+import {HOUBEI,LIAONING,SPIRIT,YAMATO,IOWA,TYPHOON,NOAHS_ARK} from './expanded-vessel-layout.js';
 import {createNavalVessel,mesh,box,tube,rail,battleshipDetails} from './naval-vessels.js';
 import {ringSolid,chamferPlan} from './solid.js';
 import {liaoningIsland,liaoningGalleries,liaoningDeck} from './liaoning.js';
@@ -252,6 +252,70 @@ function typhoonDetails(g,M,S){
   }
   return {periscope};
 }
+function noahsArkDetails(g,M,S){
+  const deck=S.deckY;
+  // The film vessel reads as a floating building.  Repeated transverse ribs
+  // express that arched load path while staying tied to each house's actual
+  // ring footprint instead of introducing a second hull outline.
+  const ribs=(h,step,topInset)=>{
+    for(const side of [-1,1]){
+      const edge=h.w0/2+.32, upper=h.w1/2+topInset;
+      for(let x=h.x-h.l0*.46;x<=h.x+h.l0*.46;x+=step){
+        const t=(x-(h.x-h.l0/2))/h.l0;
+        const lean=Math.sin(Math.PI*Math.min(1,Math.max(0,t)))*.16;
+        tube(g,M.steel,[x, h.y0+.55, side*edge],[x-lean*4,h.y1-.35,side*upper],.16);
+        tube(g,M.grey,[x-.10,h.y0+.55,side*(edge+.08)],[x-.10-lean*4,h.y1-.35,side*(upper+.08)],.34);
+      }
+    }
+  };
+  ribs(S.houses[0],18,1.5);ribs(S.houses[1],17,1.3);ribs(S.houses[2],15,1.1);
+  // Round portholes sit below the long observation bands and make the
+  // evacuation decks read as inhabited enclosed levels from a distance.
+  for(const h of S.houses.slice(0,3))for(const side of [-1,1]){
+    const z=side*(h.w1/2+.17),y=h.y1-1.65;
+    for(let x=h.x-h.l1*.40;x<=h.x+h.l1*.40;x+=10.5){
+      const ring=mesh(g,new THREE.TorusGeometry(.63,.11,8,18),M.orange,x,y,z);ring.rotation.x=side*Math.PI/2;
+      const glass=mesh(g,new THREE.CircleGeometry(.52,16),M.glass,x,y,z+side*.015);if(side<0)glass.rotation.y=Math.PI;
+    }
+  }
+  // Broad galleries run the full length on both sides, with a visible safety
+  // rail and a warm continuous strip beneath the observation windows.
+  for(const h of S.houses.slice(0,3))for(const side of [-1,1]){
+    const z=side*(h.w1/2+.55),outline=[[h.x-h.l1/2,z],[h.x+h.l1/2,z]];
+    tube(g,M.grey,[outline[0][0],h.y1+.12,z],[outline[1][0],h.y1+.12,z],.32);
+    rail(g,M.steel,outline,h.y1+.28,{height:.88,spacing:8,radius:.07});
+    tube(g,M.orange,[h.x-h.l1/2+5,h.y1+.05,z-side*.03],[h.x+h.l1/2-5,h.y1+.05,z-side*.03],.085);
+  }
+  // The upper command gallery is enclosed by a glass band and crowned by the
+  // characteristic rounded observation dome.
+  const top=S.houses[3],eaves=chamferPlan(top.x,top.z,top.l1+2,top.w1+2,top.corner+1);
+  const bridge={...top,rings:[{y:top.y0,points:chamferPlan(top.x,top.z,top.l0,top.w0,top.corner)},{y:top.y1,points:chamferPlan(top.x,top.z,top.l1,top.w1,top.corner)}]};
+  glazedWheelhouse(g,M,bridge,{eaves,sillDepth:2.8,endX:top.x+top.l1*.46});
+  mesh(g,new THREE.SphereGeometry(1,32,18,0,TAU,0,Math.PI/2),M.glass,top.x,top.y1+4.1,0).scale.set(top.l1*.28,4.8,top.w1*.34);
+  const mast=latticeMast(g,M,{x:top.x-5,y:top.y1+1.2,height:14,width:10,radarWidth:12});
+  // Lifeboat capsules are repeated along the sheltered lower galleries. Their
+  // mounts are explicit fittings, while hull buoyancy remains loft-derived.
+  for(const side of [-1,1])for(const [y,h,step] of [[27,S.houses[0],22],[39,S.houses[1],22],[51,S.houses[2],20]]){
+    const z=side*(h.w1/2+1.35);
+    for(let x=h.x-h.l1*.42;x<=h.x+h.l1*.42;x+=step){
+      const boat=mesh(g,new THREE.CapsuleGeometry(1.08,5.2,6,14),M.white,x,y,z);boat.rotation.z=Math.PI/2;
+      tube(g,M.steel,[x-2.2,y-.95,z-side*.08],[x+2.2,y-.95,z-side*.08],.10);
+      box(g,M.orange,x,y+.04,z-side*.14,3.1,.14,.18);
+    }
+  }
+  // Stern machinery and four deep-set propeller tunnels reinforce the scale
+  // of the ark's propulsion system and align with the shared shaft positions.
+  const stern=-S.length/2+11;
+  mesh(g,ringSolid([{y:-1,points:chamferPlan(stern,0,22,7,2)},{y:deck+.8,points:chamferPlan(stern+2,0,18,6,1.6)}]).geometry,M.grey);
+  for(const zz of [-20,-13,13,20]){
+    mesh(g,new THREE.TorusGeometry(3.1,.42,12,28),M.dark,stern-4,-5.1,zz).rotation.y=Math.PI/2;
+  }
+  // A broad fore lantern and ZZQ markings make the selection model legible in
+  // the hangar without introducing image assets or external textures.
+  modelLabel(g,'ZZQ',S.length*.20,deck+1.7,S.deckHalfWidth*.98,18,4,Math.PI/2,'#e2dfd2');
+  modelLabel(g,'ZZQ',S.length*.20,deck+1.7,-S.deckHalfWidth*.98,18,4,-Math.PI/2,'#e2dfd2');
+  return {mast};
+}
 const none=()=>{};
 export const createHoubei=o=>createNavalVessel(HOUBEI,{...o,glazing:houbeiWheelhouse,decorate:houbeiDetails});
 export const createLiaoning=o=>createNavalVessel(LIAONING,{...o,glazing:liaoningIsland,fittings:liaoningGalleries,decorate:liaoningDeck});
@@ -259,3 +323,4 @@ export const createSpirit=o=>createNavalVessel(SPIRIT,{...o,decorate:spiritDetai
 export const createYamato=o=>createNavalVessel(YAMATO,{...o,decorate:yamatoDetails});
 export const createIowa=o=>createNavalVessel(IOWA,{...o,decorate:iowaDetails});
 export const createTyphoon=o=>createNavalVessel(TYPHOON,{...o,decorate:typhoonDetails,glazing:typhoonSailWindows,fittings:none});
+export const createNoahsArk=o=>createNavalVessel(NOAHS_ARK,{...o,decorate:noahsArkDetails});

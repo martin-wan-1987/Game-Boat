@@ -93,3 +93,32 @@ export const TYPHOON=completeVessel({
   propulsion:{shafts:[-5,5].map(z=>shaft(-81,-5,z,2.2,160)),rudders:[-5,5].map(z=>rudder(-86,-4.5,z,4,6))},
 });
 SPIRIT.operatingDraft=draftForBuoyancyScale(SPIRIT,SPIRIT.draft);
+
+// ZZQ is a large, enclosed ark rather than a combatant.  The proportions
+// follow the film's ocean-going evacuation vessel: a very broad pressure
+// hull, high multi-level galleries and a rounded, enclosed bow.  Its visual
+// fittings remain estimates, while this single spec supplies the same loft,
+// deck outline and hydrostatic surfaces used by physics and camera controls.
+export const NOAHS_ARK=completeVessel({
+  id:'noahs-ark-zzq',name:"Noah's Ark ZZQ",displayName:'诺亚方舟 ZZQ',designation:'ARK ZZQ',number:'ZZQ',
+  appearance:{hull:'#424a50',antifoul:'#252b30',deck:'#716c63',paint:0xb2aea4,rust:.045},
+  length:320,beamWater:64,draft:13,operatingDraft:13,designMass:145000000,deckY:15.8,hullTopY:15.55,
+  cg:[-8,-2.2,0],gyradiusRoll:25,gyradiusPitch:92,gyradiusYaw:92,
+  bridgeEye:[24,57,0],deckEye:[92,23,-22],walkStart:[118,-14],
+  superstructure:{x:-10,z:0,length:184,width:48,centreY:35,topY:64},
+  downflood:{height:29,halfBeam:29},lossPoint:[-10,23,0],
+  dynamics:{...BATTLESHIP.dynamics,wettedArea:24700,swayArea:6100,friction:.0028,surgeRecovery:.46,
+    rollLinear:5.4e8,rollQuadratic:5.1e8,pitchDamping:5.0e10,yawDamping:2.0e10,
+    thrust:3.15e7,freeSpeed:18,rudderArea:88,rudderDepth:10,clr:[-35,-8.5,0]},
+  hullStations:[[0,.11,.18,2.4,1.8,.05],[.025,.36,.58,2.7,2,.06],[.10,.66,.88,2.95,2.2,.045],
+    [.22,.88,.98,3.08,2.3,.035],[.44,.995,1,3.2,2.4,.025],[.67,.98,.99,3.18,2.35,.045],
+    [.82,.91,.95,3.1,2.25,.09],[.91,.72,.88,2.95,2.1,.13],[.97,.42,.68,2.55,1.9,.16],[1,.10,.32,2.1,1.7,.12]],
+  houses:[
+    {x:-12,z:0,y0:15.8,y1:26,l0:194,w0:50,l1:184,w1:44,corner:10},
+    {x:-10,z:0,y0:26,y1:37,l0:174,w0:43,l1:158,w1:37,corner:8},
+    {x:-2,z:0,y0:37,y1:49,l0:143,w0:35,l1:124,w1:29,corner:7},
+    {x:12,z:0,y0:49,y1:62,l0:96,w0:27,l1:76,w1:21,corner:6},
+  ],
+  weapons:[],battery:{},
+  propulsion:{shafts:[-20,-7,7,20].map(z=>shaft(-148,-9.2,z,3.6,150)),rudders:[-19,19].map(z=>rudder(-157,-8.4,z,6.5,10))},
+});
