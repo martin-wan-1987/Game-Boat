@@ -289,7 +289,7 @@ function serviceQuay(place) {
     place('box',3.48,9.85,6.7,.12,3.0,.12,0x4a4f48);
 }
 
-function settlement(detail,faces,random,clearPlot) {
+function settlement(detail,faces,random,clearPlot,addObstacle) {
   const plaster=[0xe3d4b5,0xe8cba9,0xe7dbbd,0xcbbba5,0xd5b498,0xd4cfb9];
   const tiles=[0xa35c46,0xc07b59,0x8b5749,0xab7056,0x8d796c,0xc18760,0x777d77];
   const foliage=[0x3d6349,0x668355,0x6f8556,0x4d7450,0x547f5d];
@@ -331,6 +331,9 @@ function settlement(detail,faces,random,clearPlot) {
       }
       depth=low;
     }
+    // Keep the collision footprint beside the renderer's source geometry.
+    // The local builder applies this same yaw and CITY_SCALE to the mesh.
+    addObstacle(x*CITY_SCALE,z*CITY_SCALE,yaw,footingWidth*CITY_SCALE/2,depth*CITY_SCALE/2);
     place('box',0,-.60,(depth-footingDepth)/2,footingWidth,2.0,depth,0x9f9481);
     place(tenement?'tenement':'house',0,h/2+.33,0,w,h,d,pick(plaster));
     place('box',0,h+.32,0,w+.66,.35,d+.65,0xb1a187);
@@ -405,6 +408,7 @@ function settlement(detail,faces,random,clearPlot) {
     const [x,y,z]=polar(angle,r), place=localBuilder(detail,x,y,z,angle);
     place('box',0,-.35,0,width+2.5,2.1,8.5,0x9e927d);
     place('house',0,height/2+.4,0,width,height,6.9,0xd8c5a1);
+    addObstacle(x*CITY_SCALE,z*CITY_SCALE,angle,(width+2.5)*CITY_SCALE/2,8.5*CITY_SCALE/2);
     place('roof',0,height+1.82,0,width+1.0,2.85,7.8,tower?0x846b5f:0x728780);
     if(tower) {
       const u=-width*.39;
@@ -512,11 +516,13 @@ export function createCityLandscape() {
   const oldTown=new THREE.Group();
   oldTown.scale.setScalar(CITY_SCALE);group.add(oldTown);
   const finishes=cityFinishes(), random=randomStream(), terrain=new Faces(), detail=details(oldTown,finishes);
+  const walkObstacles=[];
+  const addObstacle=(x,z,yaw,halfWidth,halfDepth)=>walkObstacles.push({x,z,yaw,halfWidth,halfDepth});
   const airfield=cityPoint(3.5*sectorArc+.249,.495,1.35);
   const basePlots=housingPlots(0);
   const clearPlot=(x,z,margin)=>streetClearance(x,z)<margin || Math.hypot(x-airfield.x,z-airfield.z)<16.5+margin ||
     basePlots.some(p=>Math.hypot(x-p.x,z-p.z)<HOUSING_RADIUS+margin);
-  buildGround(terrain,random);roads(terrain);settlement(detail,terrain,random,clearPlot);beacon(detail);detail.finish();
+  buildGround(terrain,random);roads(terrain);settlement(detail,terrain,random,clearPlot,addObstacle);beacon(detail);detail.finish();
   const surface=new THREE.MeshLambertMaterial({vertexColors:true});
   const land=new THREE.Mesh(terrain.geometry(),surface);land.name='海岛岩层、梯地与街道';
   land.castShadow=land.receiveShadow=true;oldTown.add(land);
@@ -610,6 +616,45 @@ export function createCityLandscape() {
     if(r<=base) return ground(a,r/base)*CITY_SCALE;
     return mountain.elevation(a,r,coast,works?.next ?? coast,works?.t ?? 0);
   }
+  function cityRadius(a) {
+    return baseCoast.radius(a);
+  }
+  function coastRadius(a) {
+    return coast.radius(a);
+  }
+  function insideObstacle(x,z,radius=0) {
+    const all=walkObstacles.concat(housingObstacles);
+    for(const obstacle of all) {
+      const c=Math.cos(obstacle.yaw),s=Math.sin(obstacle.yaw);
+      const dx=(x-obstacle.x)*c+(z-obstacle.z)*s;
+      const dz=-(x-obstacle.x)*s+(z-obstacle.z)*c;
+      if(Math.abs(dx)<=obstacle.halfWidth+radius && Math.abs(dz)<=obstacle.halfDepth+radius)return true;
+    }
+    return false;
+  }
+  function climbRoadDistance(x,z) {
+    let nearest=Infinity;
+    for(let sector=0;sector<SECTOR_COUNT;sector++) for(let i=0;i<=24;i++) {
+      const fraction=.14+(.91-.14)*i/24;
+      const angle=accessAngle(sector,fraction), p=polar(angle,fraction);
+      const dx=x-p[0]*CITY_SCALE,dz=z-p[2]*CITY_SCALE;
+      nearest=Math.min(nearest,Math.hypot(dx,dz));
+    }
+    return nearest;
+  }
+  // Navigation consumes this support query instead of approximating a slope or
+  // walking through the instanced settlement. The city and its road edge share
+  // the same `groundHeight` and coast polygon as rendering and operations.
+  function walkHeight(x,z,radius=1.0) {
+    const a=Math.atan2(x,z),r=Math.hypot(x,z),inner=cityRadius(a),outer=coastRadius(a);
+    const wallBand=outer-5.5-radius<=r && r<=outer+1.4+radius;
+    const inCity=r<=inner+radius || (r>inner && r<outer-5.5-radius);
+    if(!inCity && !wallBand)return undefined;
+    if(insideObstacle(x,z,radius))return undefined;
+    if(wallBand)return wallCrown(levels[Math.floor(THREE.MathUtils.euclideanModulo(a,TAU)/sectorArc)]);
+    const road=streetClearance(x,z)<=radius+1.5 || climbRoadDistance(x,z)<=radius+1.5;
+    return groundHeight(x,z)+(road?.38*CITY_SCALE:0);
+  }
   function constructionPoint(a,fraction) {
     const from=coast.radius(a),to=(works?.current ?? coast).radius(a),p=radial(a,THREE.MathUtils.lerp(from,to,fraction));
     return {...p,y:groundHeight(p.x,p.z)};
@@ -652,20 +697,24 @@ export function createCityLandscape() {
   }
   let viewBounds=measureView();
   const homes=new THREE.Group();homes.name='新建住宅';group.add(homes);
+  const housingObstacles=[];
   let housing=0;
   function setHousing(count) {
     if(count===housing) return;
     const plots=housingPlots(expansions), batch=details(homes,finishes);
+    housingObstacles.length=0;
     for(const mesh of homes.children) mesh.dispose();
     homes.clear();
     for(let i=0;i<count;i++) {
       const plot=plots[i];
+      housingObstacles.push({x:plot.x,z:plot.z,yaw:plot.heading,halfWidth:4.45,halfDepth:3.62});
       const floor=foundation(batch,plot,8.1,6.55,groundHeight);
       buildHousing(localBuilder(batch,plot.x,floor,plot.z,plot.heading),i);
     }
     batch.finish();housing=count;
   }
-  return {group,wallInnerCrest,coastSegments:slices,getLevel:index=>levels[index],setLevel,setSelected,setExpansion,setHousing,groundHeight,
+  return {group,wallInnerCrest,coastSegments:slices,getLevel:index=>levels[index],setLevel,setSelected,setExpansion,setHousing,groundHeight,walkHeight,
+    cityRadius,coastRadius,
     coastPoint:angle=>coast.point(angle),get outerRadius(){return coast.outerRadius;},wallCrestY:sector=>wallCrown(levels[sector]),
     shorePoint:a=>radial(a,mountain.shoreRadius(a,coast)),get viewBounds(){return viewBounds;},
     exposed:a=>RECLAMATION_SECTORS.includes(Math.floor(THREE.MathUtils.euclideanModulo(a,TAU)/sectorArc))
