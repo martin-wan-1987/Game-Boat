@@ -2,11 +2,21 @@ import {SECTOR_COUNT} from './city-coast.js';
 import {TERRACE_Y, wallCrown} from './city-mountain.js';
 
 const TAU = 2 * Math.PI, arc = TAU / SECTOR_COUNT;
+const GRAVITY = 9.81;
 const compass = ['北','东北','东','东南','南','西南','西','西北'];
-const incomingSpeed = 65, reflectedSpeed = 44, runoffSpeed = 8;
+// The two propagation speeds are gravity-wave speeds, c = sqrt(g h).  The
+// offshore source uses a 430 m equivalent depth (65 m/s), while the return
+// runs along the 180 m terrace face (42 m/s). Keeping the derivation here
+// prevents an arbitrary speed from becoming a second source of truth.
+const offshoreEquivalentDepth = 430;
+const terraceWaterDepth = TERRACE_Y;
+const incomingSpeed = Math.sqrt(GRAVITY * offshoreEquivalentDepth);
+const reflectedSpeed = Math.sqrt(GRAVITY * terraceWaterDepth);
+const runoffSpeed = 8;
 const wakeLifetime = 30;
 const crestMin = TERRACE_Y + 7, crestMax = TERRACE_Y + 17.5;
 const metresPerMetreOfHead = 9;
+const reflectionCoefficient = .86;
 export const runoffReach = excess => excess * metresPerMetreOfHead;
 export const inlandLimit = runoffReach(crestMax-wallCrown(0)) + 8;
 const wrap = a => ((a % TAU) + TAU) % TAU;
@@ -15,11 +25,29 @@ function ease(x) {
   const t = Math.min(1,Math.max(0,x));
   return t*t*(3-2*t);
 }
-function incidentPulse(t) {
-  return t < 0 ? ease(1+t/2.5) : 1-ease(t/6.3);
+function gravityTimes(height) {
+  // Wave height is an absolute head above the sea datum. The local free
+  // surface excursion is the part above the terrace, while the falling limb
+  // includes the terrace water column that stores gravitational potential.
+  const excursion=Math.max(1,height-TERRACE_Y);
+  return {
+    rise:Math.max(1.1,Math.sqrt(2*excursion/GRAVITY)),
+    fall:Math.max(4.5,Math.sqrt(2*height/GRAVITY)),
+  };
 }
-function releasePulse(t) {
-  return t < .95 ? ease(t/.95) : 1-ease((t-.95)/5.6);
+
+// A finite gravity-driven crest. Before its arrival the packet rises smoothly
+// from zero. Once the crest passes, it can only lose potential energy. This
+// monotone falling limb is what prevents a small front from slowly lifting
+// itself after it has struck the wall.
+function incidentPulse(t,height) {
+  const {rise,fall}=gravityTimes(height);
+  return t < 0 ? ease(1+t/rise) : 1-ease(t/fall);
+}
+function releasePulse(t,height) {
+  // Reflection is the same finite packet travelling in the opposite
+  // direction. It must not have a second post-impact rise of its own.
+  return incidentPulse(t,height);
 }
 
 // Run-up converts the offshore wave into its absolute head on the steep face.
@@ -103,12 +131,12 @@ export class CityWaveField {
 }
 
 export function seaSurge(ray,offshore,gain,leeLoss) {
-  const incident=ray.height*incidentPulse(ray.age+offshore/incomingSpeed);
+  const incident=ray.height*incidentPulse(ray.age+offshore/incomingSpeed,ray.height);
   let rebound=0;
   if(ray.crown!==null && ray.reached) {
     const capped=Math.min(ray.height,ray.crown);
-    const returned=capped-.16*Math.max(0,capped-TERRACE_Y);
-    rebound=returned*releasePulse(ray.age-offshore/reflectedSpeed)/(1+offshore/880);
+    const returned=capped*reflectionCoefficient;
+    rebound=returned*releasePulse(ray.age-offshore/reflectedSpeed,ray.height)*Math.exp(-offshore/880);
   }
   const head=Math.max(incident,rebound)*ray.gain;
   // Only head exceeding an upstream rise can wet its lee. Subtracting the
@@ -121,7 +149,7 @@ export function seaSurge(ray,offshore,gain,leeLoss) {
 export function runoffHead(ray,inland,ridge) {
   if(ray.crown===null || !ray.reached) return -Infinity;
   const released=ray.age-inland/runoffSpeed;
-  const head=ray.height*incidentPulse(released);
+  const head=ray.height*incidentPulse(released,ray.height);
   const loss=inland/metresPerMetreOfHead;
   return Math.min(head-ray.crown, ray.height-ray.crown-loss, ray.height-loss-ridge,
     released*runoffSpeed) * ray.gain;
