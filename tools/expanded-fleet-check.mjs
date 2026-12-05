@@ -91,6 +91,15 @@ check('multiple deck masks form a union without filling the sea between',()=>{
 });
 for(const {spec:S} of selectedFleet){
   check(S.id+' closed hull',()=>closure(S));
+  if(S.id==='noahs-ark-zzq')check(S.id+' actual operating beam',()=>{
+    const outline=createHullLoft(S).waterlineOutline(384);
+    const widths=outline.map(point=>point.z);
+    const measured=Math.max(...widths)-Math.min(...widths);
+    // The hull stations describe half-breadths. Compare the actual immersed
+    // surface to the published full beam to catch accidental double width.
+    assert.ok(Math.abs(measured-S.beamWater)<S.beamWater*.01,`waterline ${measured} m, specified ${S.beamWater} m`);
+    return {measured,nominal:S.beamWater};
+  });
   const p=body(S),flat=new WaveField();for(let i=0;i<120*30;i++)p.step(1/120,flat);
   const steady={y:p.position.y,roll:p.attitude.roll,pitch:p.attitude.pitch,vy:p.velocity.y};
   check(S.id+' flat stable and stronger buoyancy',()=>{assert.ok(Math.abs(steady.vy)<.03);assert.ok(Math.abs(steady.roll)<.05&&Math.abs(steady.pitch)<.09);return steady;});
