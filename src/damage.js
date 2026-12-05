@@ -58,7 +58,7 @@ export class DamageModel {
     const loss=100*-Math.expm1(-energy/(mass*80));
     this.integrity=Math.max(0,this.integrity-loss);
     if(this.state==='ok')this.state='damaged';
-    if(this.integrity<35)this.flood=Math.min(1,this.flood+(35-this.integrity)/35*.07);
+    if(this.integrity<35)this.flood=Math.min(1,this.flood+(35-this.integrity)/35*.07*(this.vessel.floodingRateScale??1));
     this.fires.push({local:local.clone(),intensity:Math.min(.7,loss/30),kind:'deck'});
     this.log(`陨石碎块命中 · 完整度 -${loss.toFixed(1)}`,time);
   }
@@ -134,7 +134,7 @@ export class DamageModel {
     // structural failure if roll exceeds 38° (beyond design limit)
     if (rollDeg > this.limits.rollFailure) {
       this.integrity -= (rollDeg - this.limits.rollFailure) * dt * 0.45;
-      this.flood = Math.min(1, this.flood + dt * 0.035);
+      this.flood = Math.min(1, this.flood + dt * 0.035 * (this.vessel.floodingRateScale??1));
     }
 
     // ---- deck edge immersion -> progressive flooding --------------
@@ -166,19 +166,19 @@ export class DamageModel {
     // ---- capsize ---------------------------------------------------
     if (!this.vessel.downflood.sealed && ship.capsized && this.state !== 'sinking' && this.state !== 'lost') {
       this.state = 'sinking';
-      this.flood = Math.min(1, this.flood + 0.45);
+      this.flood = Math.min(1, this.flood + 0.45 * (this.vessel.floodingRateScale??1));
       this.log('倾覆！弃船！', time);
       this.igniteDeck();
       this.igniteDeck();
     }
 
     // ---- flooding -> settling -------------------------------------
-    if (this.flood > 0.18 && this.state !== 'sinking' && this.state !== 'lost') {
+    if (this.flood > (this.vessel.sinkingFloodThreshold??0.18) && this.state !== 'sinking' && this.state !== 'lost') {
       this.state = 'sinking';
       this.log('大量进水，正在下沉', time);
     }
     if (this.state === 'sinking' || this.state === 'lost') {
-      this.flood = Math.min(1, this.flood + dt * 0.012);
+      this.flood = Math.min(1, this.flood + dt * 0.012 * (this.vessel.floodingRateScale??1));
       this.listBias = Math.min(0.5, this.listBias + dt * 0.005);
     }
 
@@ -193,7 +193,7 @@ export class DamageModel {
     if (this.state !== 'lost') {
       const deckWorld = ship.localToWorld(this._lossPoint, this._v);
       const sea = waveField.heightAt(deckWorld.x, deckWorld.z);
-      const downflooding=!this.vessel.downflood.sealed||this.flood>.18;
+      const downflooding=!this.vessel.downflood.sealed||this.flood>(this.vessel.sinkingFloodThreshold??0.18);
       if (downflooding && deckWorld.y < sea + 1.0 && ship.velocity.y < 2.0) {
         this.underT += dt;
         if (this.underT > 6) {

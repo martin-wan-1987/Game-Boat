@@ -32,6 +32,11 @@ export const NOAHS_ARK={
   id:'noahs-ark-zzq',name:"Noah's Ark ZZQ",displayName:'诺亚方舟 ZZQ',designation:'ARK ZZQ',number:'ZZQ',
   appearance:{hull:'#374149',antifoul:'#33282a',deck:'#59636b',paint:0x7b858b,rust:.035},
   length,beamWater,draft,operatingDraft:draft,designMass:185000000,hullTopY:seamY,deckY:roofY,
+  // A sealed multi-compartment ark has submarine-like reserve integrity.
+  // This changes its damage response, while the hydrostatic solver still
+  // derives mass and lift from the same visible envelope.
+  buoyancyScale:1.12,structural:{rollElastic:34,rollFailure:52,pitchElastic:18},
+  floodingRateScale:.22,sinkingFloodThreshold:.58,
   hullStations:makeStations(.5*beamWater/(2*halfAtWater)),
   ramp:{start:roofStart,rise:(30-roofY)*((bow-roofStart)/(roofFore-roofStart))**2},
   houses:[],weapons:[],deckBlocks:[],deckStructure:false,
@@ -39,7 +44,7 @@ export const NOAHS_ARK={
     [x-halfLength,x+halfLength,z-halfWidth,z+halfWidth]),
   topsidesPatches:arkTopsidesPatches,
   gyradiusRoll:26,gyradiusPitch:108,gyradiusYaw:108,
-  downflood:{height:27,halfBeam:30},lossPoint:[-8,24,0],
+  downflood:{height:27,halfBeam:30,sealed:true},lossPoint:[-8,24,0],
   dynamics:{wettedArea:29200,swayArea:6900,friction:.0028,surgeRecovery:.46,
     rollLinear:6.8e8,rollQuadratic:6.4e8,pitchDamping:7e10,yawDamping:2.7e10,
     thrust:3.85e7,freeSpeed:18,rudderArea:98,rudderDepth:11,clr:[-42,-9.5,0]},

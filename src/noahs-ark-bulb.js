@@ -2,17 +2,21 @@ import * as THREE from 'three';
 import {trianglesToPatches} from './solid.js';
 import {createHullLoft} from './hull-loft.js';
 
-// A bulb faired into the raked forefoot. Its upper skin is clipped at the
-// keel joint. The closed volume used for displacement is the exposed lobe.
+// A shallow forefoot fairing, faired into the raked bow. The old bulb was a
+// long, deep red lobe below the keel. It read as a separate object in the
+// player camera and put the pressure centre too far aft. This envelope stays
+// close to the actual bow keel, so the visible skin and the sealed volume
+// share one compact fairing.
 export function arkBulbGeometry(spec){
   const stations=18,ring=12,positions=[],indices=[],uvs=[];
-  const first=.786,last=.941,loft=createHullLoft(spec);
+  const first=.90,last=.996,loft=createHullLoft(spec);
   const row=(u,angle)=>{
     const t=first+(last-first)*u;
     const joint=loft.point(t,0,1).y;
-    const depth=spec.draft+joint,r=Math.pow(Math.sin(Math.PI*u),.63);
-    const centre=joint-depth*.72*u;
-    return [(t-.5)*spec.length,Math.min(joint,centre-depth*.53*r*Math.cos(angle)),spec.beamWater*.081*r*Math.sin(angle)];
+    const r=Math.pow(Math.sin(Math.PI*u),.8);
+    const centre=joint-1.75*r;
+    const radius=1.85*r;
+    return [(t-.5)*spec.length,Math.min(joint-.02,centre-radius*Math.cos(angle)),spec.beamWater*.045*r*Math.sin(angle)];
   };
   positions.push(...row(0,0));uvs.push(0,.5);
   for(let i=1;i<stations;i++)for(let j=0;j<ring;j++){

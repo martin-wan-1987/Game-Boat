@@ -201,7 +201,7 @@ export function createNoahsArk({quality='high'}={}){
   const cuts=[...new Set([...xs,...ARK_BAY_OPENINGS.flatMap(b=>[b.from,b.to])])].sort((a,b)=>a-b);
   const M=materials(),loft=createHullLoft(S),shell=lowerHullPaint(loft);
   g.add(loft.buildMesh(shell,shell,stations,low?16:26));
-  mesh(g,arkBulbGeometry(S),paint('Ark red oxide bow bulb',0x652a22,.73,.14));
+  mesh(g,arkBulbGeometry(S),paint('Ark integrated forefoot fairing',0x3c4144,.72,.20));
   upperShell(g,M,cuts,surface);
   for(const sign of [-1,1]){
     const section=sign<0?sections[0]:sections.at(-1),{point,rows}=endFace(section,sign);
