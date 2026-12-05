@@ -93,32 +93,4 @@ export const TYPHOON=completeVessel({
   propulsion:{shafts:[-5,5].map(z=>shaft(-81,-5,z,2.2,160)),rudders:[-5,5].map(z=>rudder(-86,-4.5,z,4,6))},
 });
 SPIRIT.operatingDraft=draftForBuoyancyScale(SPIRIT,SPIRIT.draft);
-
-// ZZQ is a large, enclosed ark rather than a combatant.  The proportions are
-// a shot-based estimate from the Sony and Rotten Tomatoes clips listed in
-// qa/2026-12-03/noahs-ark-reference-sources.md.  They are not engineering
-// dimensions.  The same spec still supplies the loft, deck outline and
-// hydrostatic surfaces used by physics and camera controls.
-export const NOAHS_ARK=completeVessel({
-  id:'noahs-ark-zzq',name:"Noah's Ark ZZQ",displayName:'诺亚方舟 ZZQ',designation:'ARK ZZQ',number:'ZZQ',
-  appearance:{hull:'#374149',antifoul:'#33282a',deck:'#59636b',paint:0x7b858b,rust:.035},
-  length:384,beamWater:68,draft:14,operatingDraft:14,designMass:185000000,deckY:16.8,hullTopY:16.55,
-  cg:[-8,-2.4,0],gyradiusRoll:26,gyradiusPitch:108,gyradiusYaw:108,
-  bridgeEye:[22,51,0],deckEye:[114,24,-24],walkStart:[142,-16],
-  superstructure:{x:-2,z:0,length:260,width:46,centreY:34,topY:58},
-  downflood:{height:27,halfBeam:30},lossPoint:[-8,24,0],
-  dynamics:{...BATTLESHIP.dynamics,wettedArea:29200,swayArea:6900,friction:.0028,surgeRecovery:.46,
-    rollLinear:6.8e8,rollQuadratic:6.4e8,pitchDamping:7.0e10,yawDamping:2.7e10,
-    thrust:3.85e7,freeSpeed:18,rudderArea:98,rudderDepth:11,clr:[-42,-9.5,0]},
-  hullStations:[[0,.11,.18,2.4,1.8,.05],[.025,.36,.58,2.7,2,.06],[.10,.66,.88,2.95,2.2,.045],
-    [.22,.88,.98,3.08,2.3,.035],[.44,.995,1,3.2,2.4,.025],[.67,.98,.99,3.18,2.35,.045],
-    [.82,.91,.95,3.1,2.25,.09],[.91,.72,.88,2.95,2.1,.13],[.97,.42,.68,2.55,1.9,.16],[1,.10,.32,2.1,1.7,.12]],
-  houses:[
-    {x:0,z:0,y0:16.8,y1:27.0,l0:278,w0:50,l1:264,w1:44,corner:11},
-    {x:-2,z:0,y0:27.0,y1:37.5,l0:252,w0:44,l1:236,w1:38,corner:9},
-    {x:6,z:0,y0:37.5,y1:47.5,l0:204,w0:37,l1:184,w1:31,corner:8},
-    {x:16,z:0,y0:47.5,y1:56.5,l0:92,w0:26,l1:74,w1:21,corner:6},
-  ],
-  weapons:[],battery:{},
-  propulsion:{shafts:[-21,-8,8,21].map(z=>shaft(-180,-10.2,z,3.9,150)),rudders:[-20,20].map(z=>rudder(-188,-9.4,z,7,11))},
-});
+export {NOAHS_ARK} from './noahs-ark-layout.js';

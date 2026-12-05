@@ -40,7 +40,7 @@ function vesselCard({spec:S,icon,type,description,load,combat},selected,combatMo
         profile.ciwsMounts?'近防炮 · 可调瞄准':null,profile.missiles?`地图锁定 · ${profile.missiles} 发导弹`:null,
       ].filter(Boolean).join(' · '):description;
       const stat=document.createElement('div');stat.className='stat';
-      stat.textContent=combatMode?`血量 ${profile.health}\n船长 ${S.length} m · ${type}`:`船长 ${S.length} m · 船宽 ${(S.deckHalfWidth*2).toFixed(1)} m\n吃水 ${S.operatingDraft.toFixed(2)} m · ${type}\n${load}`;
+      stat.textContent=combatMode?`血量 ${profile.health}\n船长 ${S.length} m · ${type}`:`船长 ${S.length} m · 船宽 ${(S.overallBeam??S.deckHalfWidth*2).toFixed(1)} m\n吃水 ${S.operatingDraft.toFixed(2)} m · ${type}\n${load}`;
       card.append(tag,ico,title,body,stat);return card;
 
 }

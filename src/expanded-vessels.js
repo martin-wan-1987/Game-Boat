@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {HOUBEI,LIAONING,SPIRIT,YAMATO,IOWA,TYPHOON,NOAHS_ARK} from './expanded-vessel-layout.js';
+import {HOUBEI,LIAONING,SPIRIT,YAMATO,IOWA,TYPHOON} from './expanded-vessel-layout.js';
 import {createNavalVessel,mesh,box,tube,rail,battleshipDetails} from './naval-vessels.js';
 import {ringSolid,chamferPlan} from './solid.js';
 import {liaoningIsland,liaoningGalleries,liaoningDeck} from './liaoning.js';
@@ -252,96 +252,6 @@ function typhoonDetails(g,M,S){
   }
   return {periscope};
 }
-function noahsArkWindows(g,M,S,houses=S.houses){
-  // The reference shots show long horizontal light bands rather than
-  // individual cruise-ship portholes. Keep the bands on each house ring so
-  // their slope and width remain derived from the shared layout.
-  for(const h of houses)for(const side of [-1,1]){
-    const yTop=h.y1-.92, yLow=h.y1-2.08;
-    const sideTilt=Math.atan2((h.w0-h.w1)/2,h.y1-h.y0);
-    for(const y of [yTop,yLow]){
-      const sectionWidth=h.w0+(h.w1-h.w0)*(y-h.y0)/(h.y1-h.y0);
-      const z=side*(sectionWidth/2+.14), glassZ=z+side*.065;
-      const band=box(g,M.dark,h.x,y,z,h.l1*.76,.62,.10);band.rotation.x=-side*sideTilt;
-      const pane=box(g,M.glass,h.x,y,glassZ,h.l1*.70,.39,.035);pane.rotation.x=-side*sideTilt;
-      for(let x=h.x-h.l1*.35;x<=h.x+h.l1*.35;x+=13){
-        const mullion=box(g,M.steel,x,y,glassZ+side*.025,.075,.51,.055);mullion.rotation.x=-side*sideTilt;
-      }
-    }
-  }
-  const bridge=houses.at(-1),x=bridge.x+bridge.l1/2+.055,y=bridge.y1-1.05;
-  box(g,M.dark,x,y,0,.12,.95,bridge.w1*.72);
-  box(g,M.glass,x+.07,y,0,.035,.62,bridge.w1*.62);
-}
-function noahsArkDetails(g,M,S){
-  const deck=S.deckY;
-  // A broad sealed hull and three low continuous galleries match the
-  // authorised launch/ark shots. The structure is segmented sparingly so it
-  // reads as one vessel rather than a cruise ship or apartment tower.
-  for(const h of S.houses.slice(0,3))for(const side of [-1,1]){
-    const z=side*(h.w1/2+.55);
-    box(g,M.grey,h.x,h.y1+.12,z,h.l1*.90,.32,.52);
-    tube(g,M.steel,[h.x-h.l1*.44,h.y1+.34,z],[h.x+h.l1*.44,h.y1+.34,z],.055);
-    for(let x=h.x-h.l1*.38;x<=h.x+h.l1*.38;x+=26)tube(g,M.dark,[x,h.y0+.55,z-side*.08],[x,h.y1-.35,z-side*.08],.09);
-    tube(g,M.orange,[h.x-h.l1*.42,h.y1+.04,z-side*.03],[h.x+h.l1*.42,h.y1+.04,z-side*.03],.07);
-
-    // Repeated intake/service modules sit below each light band. Their black
-    // vertical divisions carry the reference image's industrial rhythm.
-    const moduleY=h.y0+(h.y1-h.y0)*.46;
-    const sectionWidth=h.w0+(h.w1-h.w0)*(moduleY-h.y0)/(h.y1-h.y0);
-    const moduleZ=side*(sectionWidth/2+.16);
-    for(let x=h.x-h.l1*.36;x<=h.x+h.l1*.36;x+=30){
-      box(g,M.dark,x,moduleY,moduleZ,7.2,2.9,.14);
-      for(const dx of [-2.6,-1.3,0,1.3,2.6])box(g,M.steel,x+dx,moduleY,moduleZ+side*.09,.20,2.45,.07);
-    }
-  }
-  // The fore modules step inward from the wide shell into the bridge. This
-  // keeps the bow sealed and visibly sloped while retaining the low profile.
-  for(const h of S.houses.slice(0,3)){
-    const front=h.x+h.l1/2-.15, span=Math.min(14,h.w1*.34), midY=(h.y0+h.y1)/2;
-    for(const side of [-1,1]){
-      const z=side*span,window=box(g,M.glass,front+.20,midY,z,.10,3.6,span*.86);
-      window.rotation.z=side*.15;
-      const frame=box(g,M.steel,front+.27,midY,z,.08,4.0,.11);frame.rotation.z=side*.15;
-      const panel=box(g,M.grey,front-.22,midY-1.8,side*(h.w1*.43),.40,7.0,h.w1*.10);panel.rotation.z=side*.13;
-    }
-  }
-  const top=S.houses[3];
-  // A low antenna and two equipment blocks replace the unsupported dome and
-  // military-style mast. The top remains visually sparse in the reference.
-  const mast=latticeMast(g,M,{x:top.x-10,y:top.y1+.25,height:8,width:7,radarWidth:8});
-  box(g,M.dark,top.x+18,top.y1+.35,0,14,.7,5.5);
-  box(g,M.grey,top.x-28,top.y1+.35,0,10,.7,4.2);
-  // Enclosed side hatches suggest lifesaving equipment without inventing a
-  // cruise-ship lifeboat inventory absent from the authorised frames.
-  for(const side of [-1,1])for(const x of [top.x-28,top.x-8,top.x+12]){
-    const z=side*(top.w1/2+.20),hatch=box(g,M.dark,x,top.y1-1.8,z,5.6,1.25,.08);hatch.rotation.x=-side*.03;
-  }
-  // Stern machinery and four deep-set propeller tunnels reinforce the scale
-  // of the ark's propulsion system and align with the shared shaft positions.
-  const stern=-S.length/2+11;
-  mesh(g,ringSolid([{y:-1,points:chamferPlan(stern,0,22,7,2)},{y:deck+.8,points:chamferPlan(stern+2,0,18,6,1.6)}]).geometry,M.grey);
-  for(const zz of [-20,-13,13,20]){
-    mesh(g,new THREE.TorusGeometry(3.1,.42,12,28),M.dark,stern-4,-5.1,zz).rotation.y=Math.PI/2;
-  }
-  // A squared stern cap and vertical ventilation bank make the aft end read
-  // as a sealed industrial terminal instead of a rounded cruise stern.
-  const sternCap=stern+1;
-  mesh(g,ringSolid([
-    {y:deck,points:chamferPlan(sternCap,0,19,42,4.2)},
-    {y:deck+8.0,points:chamferPlan(sternCap-1.2,0,15,36,3.4)},
-  ]).geometry,M.grey);
-  for(const z of [-15,-7.5,0,7.5,15]){
-    box(g,M.dark,sternCap-8.8,deck+4.1,z,.30,5.8,4.4);
-    for(const dz of [-1.3,0,1.3])box(g,M.steel,sternCap-8.98,deck+4.1,z+dz,.08,5.0,.20);
-  }
-  box(g,M.steel,sternCap-9.1,deck+8.1,0,.16,.32,31);
-  // A broad fore lantern and ZZQ markings make the selection model legible in
-  // the hangar without introducing image assets or external textures.
-  modelLabel(g,'ZZQ',S.length*.20,deck+1.7,S.deckHalfWidth*.98,18,4,Math.PI/2,'#e2dfd2');
-  modelLabel(g,'ZZQ',S.length*.20,deck+1.7,-S.deckHalfWidth*.98,18,4,-Math.PI/2,'#e2dfd2');
-  return {mast};
-}
 const none=()=>{};
 export const createHoubei=o=>createNavalVessel(HOUBEI,{...o,glazing:houbeiWheelhouse,decorate:houbeiDetails});
 export const createLiaoning=o=>createNavalVessel(LIAONING,{...o,glazing:liaoningIsland,fittings:liaoningGalleries,decorate:liaoningDeck});
@@ -349,4 +259,4 @@ export const createSpirit=o=>createNavalVessel(SPIRIT,{...o,decorate:spiritDetai
 export const createYamato=o=>createNavalVessel(YAMATO,{...o,decorate:yamatoDetails});
 export const createIowa=o=>createNavalVessel(IOWA,{...o,decorate:iowaDetails});
 export const createTyphoon=o=>createNavalVessel(TYPHOON,{...o,decorate:typhoonDetails,glazing:typhoonSailWindows,fittings:none});
-export const createNoahsArk=o=>createNavalVessel(NOAHS_ARK,{...o,decorate:noahsArkDetails,glazing:noahsArkWindows});
+export {createNoahsArk} from './noahs-ark.js';

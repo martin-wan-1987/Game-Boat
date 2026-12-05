@@ -24,7 +24,7 @@ export function createHullLoft(spec) {
         waterlineOutline:(...args)=>surface.waterlineOutline(...args).map(p=>({...p,x:p.x+offset.x,z:p.z+offset.z})),
       }))),
       buildMesh(...args){const root=new THREE.Group();for(const {offset,loft} of parts){const mesh=loft.buildMesh(...args);mesh.position.copy(offset);root.add(mesh);}return root;},
-      buildPatches(stations=26,ring=14){return parts.flatMap(({offset,loft})=>loft.buildShellPatches(stations,ring).map(p=>({...p,pos:p.pos.add(offset)}))).concat(outer.buildTopsides());},
+      buildPatches(stations=26,ring=14){return parts.flatMap(({offset,loft})=>loft.buildShellPatches(stations,ring).map(p=>({...p,pos:p.pos.add(offset)}))).concat(outer.buildTopsides(stations));},
     };
   }
 const HALF_L=spec.length/2;
@@ -236,7 +236,8 @@ function buildShellPatches(stations = 26, ring = 14) {
   }
   return patches;
 }
-function buildTopsides(){
+function buildTopsides(stations=26){
+  if(spec.topsidesPatches)return spec.topsidesPatches(stations);
   const patches=[];
   for(const h of spec.houses??[])if(h.sealed){
     const solid=ringSolid(h.rings);patches.push(...solid.patches);solid.geometry.dispose();
@@ -255,7 +256,7 @@ function buildTopsides(){
   return patches;
 }
 
-const buildPatches=(stations=26,ring=14)=>buildShellPatches(stations,ring).concat(buildTopsides());
+const buildPatches=(stations=26,ring=14)=>buildShellPatches(stations,ring).concat(buildTopsides(stations));
 return {point:hullPoint,topHeightAt,surfaces:[{point:hullPoint,waterlineOutline}],buildMesh:buildHull,waterlineOutline,buildPatches,buildShellPatches,buildTopsides};
 }
 function mesh(parent,geo,mat){const m=new THREE.Mesh(geo,mat);m.castShadow=m.receiveShadow=true;parent.add(m);return m;}
