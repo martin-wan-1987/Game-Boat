@@ -300,8 +300,7 @@ export class CityHarbor {
         const zSupport=this.supportAt({x:this.player.x,z,y:this.player.y});
         if(xSupport!==undefined){z=this.player.z;support=xSupport;}
         else if(zSupport!==undefined){x=this.player.x;support=zSupport;}
-        else support=this.supportAt(this.player);
-        if(support===undefined)return;
+        else return;
       }
       this.player.x=x;this.player.z=z;
     }
