@@ -166,7 +166,7 @@ export class Screens {
     label('cityForecast',paused?'守城已暂停':`第 ${status.waveCount+1} 波 · ${Math.ceil(status.secondsToImpact)} 秒抵岸`);
     label('cityBearing',`${status.direction}侧浪峰海拔 ${status.incomingHeight.toFixed(1)} 米 → ${status.targetSector+1} 号堤`);
     const elevator=status.elevator;
-    label('cityCamera',status.firstPerson?'总览视角':'第一人称');
+    label('cityCamera',status.firstPerson?'第一人称':'总览视角');
     const elevatorButton=$('cityElevatorAction');
     elevatorButton.disabled=!status.firstPerson || !elevator?.near || elevator.moving;
     elevatorButton.textContent=elevator?.moving?'电梯运行中':(elevator?.progress>.5?'返回岸线':'乘坐电梯');

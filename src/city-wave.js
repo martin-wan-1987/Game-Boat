@@ -12,6 +12,7 @@ const offshoreEquivalentDepth = 430;
 const terraceWaterDepth = TERRACE_Y;
 const incomingSpeed = Math.sqrt(GRAVITY * offshoreEquivalentDepth);
 const reflectedSpeed = Math.sqrt(GRAVITY * terraceWaterDepth);
+const coastalSpreadSpeed = reflectedSpeed;
 const runoffSpeed = 8;
 const wakeLifetime = 30;
 const crestMin = TERRACE_Y + 7, crestMax = TERRACE_Y + 17.5;
@@ -120,7 +121,7 @@ export class CityWaveField {
       const delta=normalized-wave.bearing, width=delta<0 ? wave.bearing-wave.lo : wave.hi-wave.bearing;
       const age=this.time-wave.impact;
       const height=wave.height*(1-(delta/width)**2);
-      const delay=(Math.hypot(radius*delta,20)-20)/26;
+      const delay=(Math.hypot(radius*delta,20)-20)/coastalSpreadSpeed;
       const crown=wave.crown;
       rays.push({age:age-delay,
         gain:ease((this.time-wave.start)/2)*(1-ease((age-wakeLifetime+5)/5)),
