@@ -85,6 +85,21 @@
     .city-heading h2{font-size:12px}
     .city-bar .city-actions{flex:none}
   }
+  /* A narrow portrait viewport cannot fit the four persistent city actions
+     beside the forecast panel. Stack the groups before flexbox is allowed to
+     shrink the panel into a vertical strip. The HUD itself scrolls inside the
+     measured safe rectangle, so the construction controls remain reachable. */
+  @container (max-width:520px) and (max-height:760px){
+    #cityHud{display:block;overflow:auto;padding:8px;}
+    #cityHud .city-bar{display:block;}
+    #cityHud .city-bar > .city-panel{width:100%;}
+    #cityHud .city-bar > .city-actions{display:grid;grid-template-columns:repeat(2,minmax(48px,1fr));gap:8px;margin-top:8px;}
+    #cityHud .city-bar > .city-actions button{width:100%;}
+    #cityEngineer{width:100%;max-width:none;margin-top:8px;}
+    #cityEngineer .city-actions{display:grid;grid-template-columns:repeat(3,minmax(48px,1fr));}
+    #cityEngineer .city-actions button{width:100%;}
+    #cityDevelopmentPage .city-actions{grid-template-columns:repeat(2,minmax(48px,1fr));}
+  }
   @container (min-width:510px) and (max-height:490px){
     #cityEngineer{display:grid;grid-template-columns:minmax(140px,1fr) minmax(240px,1.5fr);
       column-gap:16px;width:min(100%,575px);max-width:100%}
