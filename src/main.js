@@ -432,6 +432,7 @@ class Game {
     }else if(!this.paused){
       if(action==='camera')this.city.toggleFirstPerson();
       if(action==='elevator')this.city.interact();
+      if(action==='jump')this.city.jump();
       if(action==='prev'||action==='next')this.city.select(action==='prev'?-1:1);
       if(action==='reinforce')this.city.reinforce();
       if(action==='house'||action==='expand')this.city.build(action);

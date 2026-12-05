@@ -17,7 +17,13 @@ export class CityHarbor {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45,1,1,7500);
     this.landscape = createCityLandscape();
-    this.elevator = new CityElevator(this.landscape);
+    // Stations are distributed around the complete wall.  The first station
+    // remains the canonical station used for the initial spawn and for older
+    // callers that read `city.elevator` directly.
+    const stationCount = 16;
+    this.elevators = Array.from({length:stationCount}, (_, index) =>
+      new CityElevator(this.landscape, {angle:-2.66 + .18 + index * Math.PI * 2 / stationCount}));
+    this.elevator = this.elevators[0];
     this.sun = createCitySun();
     const skyUniforms=createCitySkyUniforms({light:this.sun});
     this.sunDirection=skyUniforms.sunDirection.value;
@@ -32,7 +38,7 @@ export class CityHarbor {
     this.reclamation = new CityReclamation(this.landscape);
     this.focus = new THREE.Vector3();
     this.overviewFocus = new THREE.Vector3();
-    this.scene.add(this.landscape.group, this.elevator.group, this.water.group, this.sky, this.traffic.group, this.reclamation.group,
+    this.scene.add(this.landscape.group, ...this.elevators.map(elevator=>elevator.group), this.water.group, this.sky, this.traffic.group, this.reclamation.group,
       new THREE.HemisphereLight(0xd8e3ea,0x879490,1.7), this.sun,this.sun.target);
     this.reset();
   }
@@ -45,10 +51,10 @@ export class CityHarbor {
     this.yaw=openingYaw; this.elevation=openingElevation; this.magnification=1;
     this.firstPerson = false;
     this.player = this.player || {x:0,z:0,yaw:0,pitch:0,run:false};
-    this.elevator.reset();
+    this.elevators.forEach(elevator=>elevator.reset());
     const start=this.elevator.playerPoint;
     this.player.x=start.x;this.player.z=start.z;
-    this.player.y=start.y;
+    this.player.y=start.y;this.player.vy=0;
     this.player.yaw=this.elevator.heading + Math.PI;
     this.player.pitch=0;this.player.run=false;
     this.overviewFocus.copy(this.landscape.viewBounds.center).lerp(new THREE.Vector3(0,TERRACE_Y,0),.70);
@@ -70,7 +76,7 @@ export class CityHarbor {
       targetSector:next.sector, incomingHeight:next.height, selectedSector:this.selectedSector,
       wallHeight:wallHeight(ops.level), wallCrown:wallCrown(ops.level),
       firstPerson:this.firstPerson,
-      elevator:{...this.elevator.status,near:this.player?this.elevator.canInteract(this.player):false}};
+      elevator:{...this.nearestElevator(this.player).status,near:this.player?this.nearestElevator(this.player).canInteract(this.player):false}};
   }
 
   update(dt,keys=new Set()) {
@@ -88,7 +94,8 @@ export class CityHarbor {
     this.traffic.update(this.time, this.operations.logistics, this.operations.rescue);
     this.updateWorksite();
     this.walkStep(dt,keys);
-    this.elevator.update(dt,this.player);
+    const rider=this.elevators.find(elevator=>elevator.riding);
+    this.elevators.forEach(elevator=>elevator.update(dt,elevator===rider?this.player:undefined));
     this.positionCamera();
   }
 
@@ -133,7 +140,7 @@ export class CityHarbor {
     const levels = this.operations.levels;
     levels.forEach((level, sector) => this.landscape.setLevel(sector, level));
     this.water.syncCoast(levels);
-    this.elevator.sync();
+    this.elevators.forEach(elevator=>elevator.sync());
     const {center,radius} = this.landscape.viewBounds, bounds=radius+25;
     this.sun.target.position.copy(center);
     this.sun.position.copy(this.sunDirection).multiplyScalar(bounds * 2).add(center);
@@ -182,6 +189,33 @@ export class CityHarbor {
     this.positionCamera();
   }
 
+  nearestElevator(position=this.player) {
+    return this.elevators.reduce((nearest,elevator)=>{
+      if(!nearest)return elevator;
+      const a=Math.hypot(position.x-elevator.x,position.z-elevator.z);
+      const b=Math.hypot(position.x-nearest.x,position.z-nearest.z);
+      return a<b?elevator:nearest;
+    },null);
+  }
+
+  supportAt(position) {
+    const elevator=this.nearestElevator(position);
+    if(elevator && elevator.platformY!==undefined &&
+       Math.hypot(position.x-elevator.x,position.z-elevator.z)<=8) {
+      return elevator.floorFor(position);
+    }
+    return this.landscape.walkHeight?.(position.x,position.z,1.0);
+  }
+
+  jump() {
+    if(!this.firstPerson || !this.player || this.elevators.some(elevator=>elevator.riding)) return false;
+    const support=this.supportAt(this.player);
+    if(!Number.isFinite(support) || this.player.y-support>.12 || this.player.vy>0) return false;
+    this.player.y=support;
+    this.player.vy=8.5;
+    return true;
+  }
+
   zoom(delta, pointer) {
     if(this.firstPerson){
       this.camera.fov=THREE.MathUtils.clamp(this.camera.fov*Math.exp(delta*.0014),30,70);
@@ -209,8 +243,8 @@ export class CityHarbor {
 
   positionCamera() {
     if(this.firstPerson){
-      const p=this.player, riding=this.elevator.riding;
-      const floor=this.elevator.floorFor(p);
+      const p=this.player;
+      const floor=p.y;
       this.camera.far=7500;
       this.camera.position.set(p.x,floor+1.72,p.z);
       const cp=Math.cos(p.pitch), target=new THREE.Vector3(
@@ -236,37 +270,54 @@ export class CityHarbor {
   }
 
   walkStep(dt,keys) {
-    if(!this.firstPerson || this.elevator.riding || !this.player)return;
+    if(!this.firstPerson || this.elevators.some(elevator=>elevator.riding) || !this.player)return;
     let forward=Number(keys.has('w'))-Number(keys.has('s'));
     let strafe=Number(keys.has('d'))-Number(keys.has('a'));
-    if(!forward&&!strafe)return;
-    const length=Math.hypot(forward,strafe);
-    const speed=keys.has('shift')?18:8;
-    const fx=Math.sin(this.player.yaw),fz=Math.cos(this.player.yaw);
-    const rx=Math.cos(this.player.yaw),rz=-Math.sin(this.player.yaw);
-    let x=this.player.x+(fx*forward+rx*strafe)*speed*dt/length;
-    let z=this.player.z+(fz*forward+rz*strafe)*speed*dt/length;
-    const max=this.landscape.outerRadius+1;
-    const radial=Math.hypot(x,z);
-    if(radial>max){x*=max/radial;z*=max/radial;}
-    let support=this.landscape.walkHeight?.(x,z,1.0);
-    if(support===undefined){
-      const xSupport=this.landscape.walkHeight?.(x,this.player.z,1.0);
-      const zSupport=this.landscape.walkHeight?.(this.player.x,z,1.0);
-      if(xSupport!==undefined){z=this.player.z;support=xSupport;}
-      else if(zSupport!==undefined){x=this.player.x;support=zSupport;}
-      else return;
+    let support=this.supportAt(this.player);
+    if(Number.isFinite(support) && this.player.y<=support+.08 && this.player.vy<=0) {
+      this.player.y=support;this.player.vy=0;
     }
-    this.player.x=x;this.player.z=z;
-    const platform=this.elevator.floorFor(this.player);
-    const onPlatform=this.elevator.platformY!==undefined
-      && Math.hypot(this.player.x-this.elevator.x,this.player.z-this.elevator.z)<=8;
-    this.player.y=onPlatform?platform:support;
+    if(forward||strafe) {
+      const length=Math.hypot(forward,strafe);
+      const speed=keys.has('shift')?18:8;
+      const fx=Math.sin(this.player.yaw),fz=Math.cos(this.player.yaw);
+      const rx=Math.cos(this.player.yaw),rz=-Math.sin(this.player.yaw);
+      let x=this.player.x+(fx*forward+rx*strafe)*speed*dt/length;
+      let z=this.player.z+(fz*forward+rz*strafe)*speed*dt/length;
+      // The seaward rail is a hard air-wall.  Keep the player's collision
+      // capsule on the coping instead of allowing a step into empty space.
+      const radial=Math.hypot(x,z), angle=Math.atan2(x,z);
+      const wallRadius=this.landscape.coastRadius(angle);
+      if(radial>wallRadius+.34 && radial<wallRadius+6) {
+        x*= (wallRadius+.34)/radial; z*= (wallRadius+.34)/radial;
+      }
+      const max=this.landscape.outerRadius+1;
+      const limited=Math.hypot(x,z);
+      if(limited>max){x*=max/limited;z*=max/limited;}
+      support=this.supportAt({x,z,y:this.player.y});
+      if(support===undefined){
+        const xSupport=this.supportAt({x,z:this.player.z,y:this.player.y});
+        const zSupport=this.supportAt({x:this.player.x,z,y:this.player.y});
+        if(xSupport!==undefined){z=this.player.z;support=xSupport;}
+        else if(zSupport!==undefined){x=this.player.x;support=zSupport;}
+        else support=this.supportAt(this.player);
+        if(support===undefined)return;
+      }
+      this.player.x=x;this.player.z=z;
+    }
+    if(this.player.vy!==0) {
+      this.player.vy-=22*Math.max(0,dt);
+      this.player.y+=this.player.vy*Math.max(0,dt);
+      support=this.supportAt(this.player);
+      if(Number.isFinite(support) && this.player.y<=support) {
+        this.player.y=support;this.player.vy=0;
+      }
+    }
   }
 
   interact() {
     if(!this.firstPerson)return false;
-    return this.elevator.trigger(this.player);
+    return this.nearestElevator(this.player).trigger(this.player);
   }
 
   toggleFirstPerson() {

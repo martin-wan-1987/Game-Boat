@@ -2,7 +2,7 @@
 import { TSUNAMI_TIERS } from './tsunami.js';
 import { viewport } from './viewport.js';
 const cityKeys = new Map([
-  ['arrowleft','prev'], ['arrowright','next'], ['enter','reinforce'], [' ','reinforce'],
+  ['arrowleft','prev'], ['arrowright','next'], ['enter','reinforce'], [' ','jump'],
   ['p','pause'], ['escape','pause'], ['q','exit'], ['c','camera'],
 ]);
 const smoothRudder=(value,want,dt)=>value+(want-value)*Math.min(1,dt*(want===0?2.6:3.4));

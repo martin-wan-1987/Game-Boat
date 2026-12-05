@@ -171,7 +171,7 @@ export class Screens {
     elevatorButton.disabled=!status.firstPerson || !elevator?.near || elevator.moving;
     elevatorButton.textContent=elevator?.moving?'电梯运行中':(elevator?.progress>.5?'返回岸线':'乘坐电梯');
     label('cityViewPrompt',status.firstPerson
-      ? (elevator?.moving ? `${elevator.prompt} · 请留在轿厢内` : elevator?.near ? elevator.prompt : '第一人称 · WASD 行走 · 拖动画面转头 · C 返回总览')
+      ? (elevator?.moving ? `${elevator.prompt} · 请留在轿厢内` : elevator?.near ? elevator.prompt : '第一人称 · WASD 行走 · 空格跳跃 · 拖动画面转头 · C 返回总览')
       : '总览视角 · 拖动画面观察 · C 进入第一人称');
     label('cityOutcome',status.lastOutcome);
     label('cityStatus',`${status.selectedSector+1} 号堤 · 堤顶海拔 ${status.wallCrown.toFixed(1)} 米 · ${status.level}/${status.maxLevel} 级`);
