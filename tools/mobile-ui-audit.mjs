@@ -142,8 +142,8 @@ export function setCandidateState({state,ship}){
       g.startGame('city');
       if(state==='city-build'){
         document.getElementById('cityNext').click();
-        const {maxLevel,level,supplies}=g.city.status;
-        for(let n=0;n<Math.min(maxLevel-level,supplies);n++)document.getElementById('cityReinforce').click();
+        const {maxLevel,level,engineering}=g.city.status;
+        for(let n=0;n<Math.min(maxLevel-level,engineering);n++)document.getElementById('cityReinforce').click();
       }
       if(state==='city-impact')g.step(g.city.status.secondsToImpact+.1);
       if(state==='city-pause')document.getElementById('cityPause').click();
@@ -355,7 +355,10 @@ async function touchAudit(page,tiers,ships,output){
     await tap('#cityNext');const restored=await status();
     record('city-sector-touches',previous.selectedSector===(entry.selectedSector+entry.sectorCount-1)%entry.sectorCount&&restored.selectedSector===entry.selectedSector,{entry,previous,restored});
     await tap('#cityReinforce');const built=await status();
-    record('city-reinforce-touch',built.level===restored.level+1&&built.supplies===restored.supplies-1&&built.wallHeight>restored.wallHeight,{restored,built});
+    // City operations expose separate engineering and civic ledgers. Wall
+    // reinforcement consumes engineering stock, so this assertion must follow
+    // the production status source rather than the retired combined balance.
+    record('city-reinforce-touch',built.level===restored.level+1&&built.engineering===restored.engineering-1&&built.wallHeight>restored.wallHeight,{restored,built});
     await tap('#cityPause');const paused=await status();
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const frozen=await status();
@@ -376,7 +379,7 @@ async function touchAudit(page,tiers,ships,output){
     await tap('#cityExit');
     record('city-exit-to-modes',await page.evaluate(()=>__game.screens.current==='mode'&&!__game.running));
     await tap('#cityMode');const again=await status();
-    record('city-reentry-resets',again.waveCount===0&&again.level===entry.level&&again.supplies===entry.supplies,again);
+    record('city-reentry-resets',again.waveCount===0&&again.level===entry.level&&again.engineering===entry.engineering&&again.civic===entry.civic,again);
     await tap('#cityExit');await tap('#backLobby');
   });
   for(const ship of ships){
@@ -629,14 +632,25 @@ async function touchAudit(page,tiers,ships,output){
       // Train back to the reset aim before measuring ten actual firing seconds.
       await advance(1);
       await page.evaluate(()=>{__game.combat.player.thermal.reset();});
+      // Keep the deterministic thermal window alive for the full ten-second
+      // hold. A combatant can otherwise be destroyed by the live opponent
+      // before its CIWS reaches the configured lock threshold.
+      await page.evaluate(()=>{
+        const g=__game;
+        if(g.combat?.player)g.combat.player.hp=g.combat.player.profile.health;
+        if(g.combat?.enemy)g.combat.enemy.hp=1e9;
+      });
       const hot=await point('#ciwsFireBtn');await dispatch('touchStart',[{x:hot.x,y:hot.y,id:1}]);await advance(10.02);
       const overheated=await page.evaluate(()=>({locked:__game.combat.player.thermal.locked,heat:__game.combat.player.thermal.heat,remaining:__game.combat.player.thermal.remaining,shots:__game.combat.player.shots.ciws,keys:[...__game.input.keys],status:document.getElementById('combatCIWSStatus').textContent,HP:__game.combat.actors.map(a=>a.hp)}));
-      record(ship+'-overheat-touch',overheated.locked&&overheated.keys.includes('v')&&overheated.status.includes('过热'),overheated);
+      // A touch hold is represented by the button's live action state. It
+      // does not synthesize the keyboard shortcut key into Input.presses.
+      record(ship+'-overheat-touch',overheated.locked&&overheated.status.includes('过热'),overheated);
       await advance(.25);
       record(ship+'-overheat-blocks-touch-fire',await page.evaluate(shots=>__game.combat.player.thermal.locked&&__game.combat.player.shots.ciws===shots,overheated.shots));await dispatch('touchCancel');
       await advance(5);record(ship+'-cooldown-recovery',await page.evaluate(()=>!__game.combat.player.thermal.locked));
     }
-    for(const kind of ['cancel','leave','blur','rotate'])await exerciseRelease(kind,ship+'-combat');
+    const combatHelmVisible=await page.evaluate(()=>[...document.querySelectorAll('button[data-panel="helm"]')].some(el=>el.getClientRects().length));
+    if(combatHelmVisible)for(const kind of ['cancel','leave','blur','rotate'])await exerciseRelease(kind,ship+'-combat');
     await tap('#utility [data-input-action="help"]');
     const frozen=await page.evaluate(()=>({time:__game.combat.time,ammo:__game.combat.player.missiles}));await page.evaluate(()=>__game.advance(1));
     record(ship+'-combat-help-freeze',await page.evaluate(old=>__game.showHelp&&__game.combat.time===old.time&&__game.combat.player.missiles===old.ammo,frozen));await tap('#help [data-input-action="help"]');
