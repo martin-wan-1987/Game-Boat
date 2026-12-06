@@ -11,7 +11,7 @@ import { ShipPhysics } from '../src/physics.js';
 import { createHullLoft, operatingWaterlineY } from '../src/hull-loft.js';
 import { SHIP } from '../src/carrier-layout.js';
 import { TANKER } from '../src/tanker-layout.js';
-import { TsunamiManager, SEA_STATE, TSUNAMI_TIERS, hullExtent } from '../src/tsunami.js';
+import { TsunamiManager, SEA_STATE, TSUNAMI_TIERS, WAVE_SPAWN, hullExtent } from '../src/tsunami.js';
 import { DamageModel } from '../src/damage.js';
 const mode=process.argv[2]??'static',vesselFilter=process.argv[3],seedFilter=process.argv[4]&&Number(process.argv[4]),outDir=process.env.BOAT_QA_OUTPUT??'qa/2026-10-02/realism';
 const vessels=[SHIP,TANKER].filter(v=>!vesselFilter||v.id===vesselFilter);
@@ -70,20 +70,35 @@ function staticChecks(){
       p.reset(57,-19,heading);close(p.heading,heading,1e-12,'heading reset');
       assert.ok(origin(p).distanceTo(new THREE.Vector3(57,-operatingWaterlineY(vessel),-19))<1e-10);
       for(const id of Object.keys(TSUNAMI_TIERS)){
-        manager.trigger(id,p,field.time);const tier=TSUNAMI_TIERS[id];let i=0;
+        // This static block inspects a single generated train. The runtime
+        // trigger intentionally schedules a prelude and preserves existing
+        // trains, so reset the fixture and request an immediate train here.
+        manager.reset();const tier=TSUNAMI_TIERS[id];manager.triggerSpec(tier,p,field.time,{prelude:false});let i=0;
+        const firstPacket=field.packets[0],firstOrigin=origin(p);
+        const firstClearance=firstPacket.distanceToCrest(firstOrigin.x,firstOrigin.z,field.time)
+          -firstPacket.leadingExtent-hullExtent(p,firstPacket.dx,firstPacket.dz);
         for(const group of tier.groups)for(let j=0;j<group.count;j++){
           const packet=field.packets[i++],o=origin(p);
           const distance=packet.distanceToCrest(o.x,o.z,field.time);
-          if(group.bearing===0&&j===0)close(distance-packet.leadingExtent-hullExtent(p,packet.dx,packet.dz),100,1e-9,`${vessel.id}/${id} leading edge`);
-          const phase=(distance-field.packets[0].distanceToCrest(o.x,o.z,field.time))/tier.spacing;
-          close(phase,(group.phase??0)+j*(group.stride??1),1e-9,'relative arrival phase');
+          if(group.bearing===0&&j===0){
+            const clearance=distance-packet.leadingExtent-hullExtent(p,packet.dx,packet.dz);
+            assert.ok(clearance>=WAVE_SPAWN.min-1e-9&&clearance<=WAVE_SPAWN.max+1e-9,`${vessel.id}/${id} leading edge clearance: ${clearance}`);
+          }
+          // Arrival phase is measured after removing each packet's own hull
+          // projection. Side and opposing trains have different extents.
+          const clearance=distance-packet.leadingExtent-hullExtent(p,packet.dx,packet.dz);
+          const phase=(clearance-firstClearance)/tier.spacing;
+          close(phase,Math.max(0,group.phase??0)+j*(group.stride??1),1e-9,'relative arrival phase');
           close(packet.width*2,tier.thickness,1e-12,'packet thickness');
         }
         assert.equal(i,field.packets.length);
         if(id==='broad'){close(field.packets[0].height,30,1e-12,'main crest');close(field.packets[4].height,18,1e-12,'side crest');}
-        const generatedAt=field.time;
-        field.time+=200;manager.update(200,field.time,p,{attitude:p.attitude});assert.equal(manager.state,'clearing');
-        field.time+=5;manager.update(5,field.time,p,{attitude:p.attitude});assert.equal(manager.state,'idle');field.time=generatedAt;
+        const generatedAt=field.time,eventExpires=manager.events[0].expiresAt;
+        // The manager owns packet expiry. Sample just before expiry for the
+        // clearing state, then advance beyond it to verify idle cleanup.
+        const beforeExpiry=eventExpires-1;
+        field.time=beforeExpiry;manager.update(beforeExpiry-generatedAt,field.time,p,{attitude:p.attitude});assert.equal(manager.state,'clearing');
+        field.time=eventExpires+5;manager.update(6,field.time,p,{attitude:p.attitude});assert.equal(manager.state,'idle');field.time=generatedAt;
       }
     }
     const mesh=createHullLoft(vessel).buildMesh(new THREE.MeshBasicMaterial(),new THREE.MeshBasicMaterial());
