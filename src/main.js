@@ -4,9 +4,10 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
 import { WaveField, makeWaveUniforms, applyWaveUniforms } from './waves.js';
 import { Ocean } from './ocean.js';
@@ -70,14 +71,34 @@ const seaLimits = [
   ['applyShadow', 0], ['applyPixelRatio', .75],
 ];
 const qualityLimits = {sea:seaLimits, city:seaLimits.filter(([method])=>method==='applyPixelRatio')};
+const SHOT_VIEWS = {
+  'orbit-side': { mode: 'orbit', radius: 520, phi: 1.24, theta: 1.55 },
+  'orbit-bow': { mode: 'orbit', radius: 430, phi: 1.30, theta: 0.05 },
+  'orbit-high': { mode: 'orbit', radius: 780, phi: 0.85, theta: 2.5 },
+  chase: { mode: 'chase' },
+  deck: { mode: 'deck' },
+  bridge: { mode: 'bridge' },
+};
 
 /* ------------------------------------------------------------------ *
  * App
  * ------------------------------------------------------------------ */
 class Game {
   constructor() {
-    this.quality = detectQuality();
+    const params = new URLSearchParams(location.search);
+    const requestedQuality = params.get('quality');
+    this.shot = params.get('shot') === '1';
+    this.shotView = params.get('view') || 'orbit-side';
+    this.quality = QUALITY[requestedQuality] ? requestedQuality : detectQuality();
     this.q = QUALITY[this.quality];
+    this.shotSeed = Number.parseInt(params.get('seed') ?? '4172026', 10) >>> 0;
+    if (this.shot) {
+      let seed = this.shotSeed;
+      Math.random = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+    }
     this.time = 0;
     this.clock = new THREE.Clock();
     this.acc = 0;
@@ -184,7 +205,7 @@ class Game {
     this.render();
     this.screens.setProgress(100, '就绪');
     this.screens.enableEnter(true);
-    if (new URLSearchParams(location.search).get('play') === '1') {
+    if (this.shot || new URLSearchParams(location.search).get('play') === '1') {
       const mode=new URLSearchParams(location.search).get('mode');
       this.startGame(['random','city','combat'].includes(mode)?mode:'free');
     }
@@ -210,7 +231,7 @@ class Game {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
-      48, window.innerWidth / window.innerHeight, 0.9, 42000);
+      48, window.innerWidth / window.innerHeight, 0.9, 18000);
 
   }
 
@@ -272,7 +293,7 @@ class Game {
     }
     this.rig.setVessel(this.vessel);this.screens.setVessel(this.vessel);this.resetScenario({battle:false});
     this.camera.near=Math.min(.9,this.vessel.length*.00263);this.camera.updateProjectionMatrix();
-    this.skySys.sunLight.shadow.normalBias=Math.min(1.4,this.vessel.length*.00409);
+    this.skySys.sunLight.shadow.normalBias=THREE.MathUtils.clamp(this.vessel.length*.00012,.02,.05);
   }
   setActorVisible(entry,visible){
     entry.mesh.visible=visible;entry.waterFX.foam.visible=entry.waterFX.drops.visible=visible;
@@ -337,6 +358,12 @@ class Game {
     // integer rounding performed by WebGLRenderer at fractional display scales.
     this.composer.setPixelRatio(1);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.ssao = new SSAOPass(this.scene, this.camera, width, height, 24);
+    this.ssao.kernelRadius = 14;
+    this.ssao.minDistance = 0.02;
+    this.ssao.maxDistance = 0.42;
+    this.ssao.enabled = this.quality === 'high' || this.quality === 'ultra';
+    this.composer.addPass(this.ssao);
     this.atmosphere=new AtmospherePass(this.camera,this.skySys.clouds,this.skySys.sunLight,this.searchlightUniforms);this.composer.addPass(this.atmosphere);
     if (this.q.bloom) {
       this.bloom = new UnrealBloomPass(
@@ -344,10 +371,10 @@ class Game {
         0.26, 0.55, 0.90);
       this.composer.addPass(this.bloom);
     }
+    // SMAA operates in the linear working buffer. OutputPass performs the
+    // single final tone-map and sRGB conversion after antialiasing.
+    this.composer.addPass(new SMAAPass());
     this.composer.addPass(new OutputPass());
-    // Renderer MSAA covers the direct-to-screen city. The sea renders into
-    // a single-sample HDR target, so resolve its silhouettes in display space.
-    this.composer.addPass(new FXAAPass());
 
     this.input = new Input(this.renderer.domElement, {
       onOrbit: (dx, dy) => {
@@ -412,6 +439,12 @@ class Game {
       return;
     }
     this.resetScenario({battle:mode==='combat'});
+    if (this.shot) {
+      const view=SHOT_VIEWS[this.shotView]??SHOT_VIEWS['orbit-side'];
+      this.setCamera(view.mode);
+      Object.assign(this.rig,view,{_snap:true});
+      this.hud.show(false);
+    }
     this.screens.setNight(this.manualNight,mode);
     this.hud.update(.16,this.hudState());
     this.hud.pushLog(mode==='combat'?`对战开始 · 随机敌舰 ${this.combat.enemy.spec.displayName}`:mode==='random'?'启航 · 开放海况 · 随机海况':'启航 · 开放海况 · 自由航行', 0);

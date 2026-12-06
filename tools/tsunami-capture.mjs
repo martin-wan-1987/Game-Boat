@@ -30,6 +30,7 @@ for (let i = 0; i < 40; i++) {
 await sleep(1500);
 await page.click('#enterBtn'); await sleep(1300);
 await page.click('#toMode'); await sleep(1300);
+await page.click('#openSeaMode'); await sleep(1300);
 await page.click('#startGame'); await sleep(3000);
 
 const shot = async (name) => {

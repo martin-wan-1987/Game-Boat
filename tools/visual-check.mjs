@@ -44,6 +44,8 @@ await until(() => !document.getElementById('lobby').classList.contains('hidden')
 await sleep(700);
 await tap('toMode');
 await until(() => !document.getElementById('mode').classList.contains('hidden'), 'mode');
+await tap('openSeaMode');
+await until(() => !document.getElementById('openSeaOptions').hidden, 'open sea options');
 await sleep(700);
 await tap('startGame');
 await until(() => window.__game?.running === true, 'game running');

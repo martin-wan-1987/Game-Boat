@@ -73,6 +73,8 @@ if (enterOn) {
   await sleep(700);
   await page.screenshot({ path: `${OUT}/4-mode.png` });
 
+  await page.click('#openSeaMode');
+  await sleep(700);
   await page.click('#startGame');
   await sleep(3500);
   await page.screenshot({ path: `${OUT}/5-game.png` });

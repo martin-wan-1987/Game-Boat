@@ -49,6 +49,8 @@ await clickAndWait('#enterBtn',
   () => !document.getElementById('lobby').classList.contains('hidden'));
 await clickAndWait('#toMode',
   () => !document.getElementById('mode').classList.contains('hidden'));
+await clickAndWait('#openSeaMode',
+  () => !document.getElementById('openSeaOptions').hidden);
 await clickAndWait('#startGame', () => window.__game.running === true);
 await new Promise((r) => setTimeout(r, 2500));
 

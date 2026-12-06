@@ -32,6 +32,7 @@ const hop = async (sel, cond) => {
 };
 await hop('#enterBtn', () => !document.getElementById('lobby').classList.contains('hidden'));
 await hop('#toMode', () => !document.getElementById('mode').classList.contains('hidden'));
+await hop('#openSeaMode', () => !document.getElementById('openSeaOptions').hidden);
 await hop('#startGame', () => window.__game.running === true);
 fs.mkdirSync('tools/shots', { recursive: true });
 

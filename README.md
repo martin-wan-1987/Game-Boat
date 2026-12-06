@@ -112,6 +112,7 @@ cat ~/.ssh/id_ed25519.pub   # 粘贴到 GitHub → Settings → SSH keys
   `npm install`（解决 three 在 .gitignore 里的问题）并部署。线上只反映 main 的
   **已提交**状态，feature 分支合并回 main 后才会出现。
 - 快捷试玩入口 `?play=1`（预热后直接进普通模式）两种地址都可用。
+- 写实检查入口 `?shot=1&quality=high&view=orbit-side&seed=4172026` 会以固定随机种子、固定机位并隐藏 HUD 进入航行。`view` 可用 `orbit-side`、`orbit-bow`、`orbit-high`、`chase`、`deck`、`bridge`，用于生成可复现的对照截图。
 - 开发机 IP 是 DHCP 分配的，变了就用新 IP；临时 cloudflared 隧道地址不固定，仅作应急。
 
 ### 两台机器协作流程

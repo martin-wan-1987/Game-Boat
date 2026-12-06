@@ -34,6 +34,7 @@ await until(() => document.getElementById('barPct')?.textContent === '100%');
 await until(() => document.getElementById('enterBtn')?.classList.contains('on'));
 tap('enterBtn'); await sleep(800);
 tap('toMode'); await sleep(800);
+tap('openSeaMode'); await sleep(800);
 
 // install the per-frame instrument BEFORE clicking start, so the very first
 // rendered frames of the game are captured (polling after would miss them)
